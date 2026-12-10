@@ -2,6 +2,82 @@ import AppKit
 import IOKit.ps
 import MagicCore
 import PrivateBridge
+import QuartzCore
+
+/// Per-column glow bookkeeping: the level tracker plus the layer we own.
+private struct GlowCellState {
+    var tracker: GlowTracker
+}
+
+/// Layer-backed single-line value for the temperatures widget: a white
+/// CATextLayer masks a plain CALayer whose backgroundColor carries the
+/// thermal color, so color animation runs in the render server and the
+/// text is only re-rasterized when the digits actually change.
+private final class ThermalValueView: NSView {
+    private let colorLayer = CALayer()
+    private let textLayer = CATextLayer()
+    private(set) var currentColor = NSColor.white.withAlphaComponent(0.3).cgColor
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        colorLayer.backgroundColor = currentColor
+        colorLayer.actions = ["backgroundColor": NSNull(), "bounds": NSNull(),
+                              "position": NSNull()]
+        textLayer.contentsScale = 2
+        textLayer.alignmentMode = .center
+        textLayer.font = NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
+        textLayer.fontSize = 15
+        textLayer.foregroundColor = NSColor.white.cgColor
+        textLayer.string = "--"
+        // digit changes are instant; only color animates (via explicit add)
+        textLayer.actions = ["string": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        colorLayer.mask = textLayer
+        layer?.addSublayer(colorLayer)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        colorLayer.frame = bounds
+        textLayer.bounds = CGRect(x: 0, y: 0, width: bounds.width, height: 20)
+        textLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+    }
+
+    /// `s` is applied instantly; when the color differs it animates to
+    /// `color` through `keyframes` over 1.2 s. A change under 2/255 per
+    /// channel is set instantly instead.
+    func set(_ s: String, color: CGColor, keyframes: [CGColor]) {
+        textLayer.string = s
+        guard color != currentColor else { return }
+        let old = currentColor
+        currentColor = color
+        colorLayer.removeAnimation(forKey: "colorShift")
+        if Self.tinyDelta(old, color) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            colorLayer.backgroundColor = color
+            CATransaction.commit()
+            return
+        }
+        colorLayer.backgroundColor = color
+        let anim = CAKeyframeAnimation(keyPath: "backgroundColor")
+        anim.values = keyframes
+        anim.duration = 1.2
+        anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        colorLayer.add(anim, forKey: "colorShift")
+    }
+
+    private static func tinyDelta(_ a: CGColor, _ b: CGColor) -> Bool {
+        guard let ca = NSColor(cgColor: a)?.usingColorSpace(.sRGB),
+              let cb = NSColor(cgColor: b)?.usingColorSpace(.sRGB) else { return false }
+        let e = 2.0 / 255.0
+        return abs(ca.redComponent - cb.redComponent) < e
+            && abs(ca.greenComponent - cb.greenComponent) < e
+            && abs(ca.blueComponent - cb.blueComponent) < e
+    }
+}
 
 final class TouchBarController: NSObject, NSTouchBarDelegate {
     static let trayIdentifier = "dev.magicapple.MagicApple.tray"
@@ -28,7 +104,14 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private var iconCache: [String: NSImage] = [:]
     private var observers: [NSObjectProtocol] = []
     private var started = false
-    private var tempLabels: [NSTextField] = []
+    private var tempValues: [ThermalValueView] = []
+    private var tempCells: [NSView] = []
+    private var tempsView: NSView?
+    private var glowCells: [GlowCellState] = []
+    private var glowLayer: CAGradientLayer?
+    private var glowDominant = -1
+    private var glowRisePeriod = 0.0
+    private var glowAppliedTrend: Trend = .stable
     private var lastTemps: [Int] = [-1, -1, -1]
     private var tempsTimer: DispatchSourceTimer?
     private var tempsDescLogged = false
@@ -195,28 +278,39 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     }
 
     private func updateBattery() {
-        let secs = IOPSGetTimeRemainingEstimate()
+        let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue()
+        let list = info.flatMap { IOPSCopyPowerSourcesList($0)?.takeRetainedValue() as? [CFTypeRef] } ?? []
+        var desc: [String: Any]?
+        for ps in list {
+            guard let d = info.flatMap({ IOPSGetPowerSourceDescription($0, ps)?.takeUnretainedValue() as? [String: Any] }),
+                  d[kIOPSTypeKey] as? String == kIOPSInternalBatteryType else { continue }
+            desc = d
+            break
+        }
+
+        let onAC = (desc?[kIOPSPowerSourceStateKey] as? String) != kIOPSBatteryPowerValue
+            && desc != nil
         let remaining: BatteryText.Remaining
-        switch secs {
-        case kIOPSTimeRemainingUnlimited: remaining = .unlimited
-        case kIOPSTimeRemainingUnknown: remaining = .unknown
-        default: remaining = .seconds(Int(secs))
+        if onAC {
+            remaining = .unlimited
+        } else {
+            switch IOPSGetTimeRemainingEstimate() {
+            case kIOPSTimeRemainingUnlimited: remaining = .unlimited
+            case kIOPSTimeRemainingUnknown: remaining = .unknown
+            default: remaining = .seconds(Int(IOPSGetTimeRemainingEstimate()))
+            }
         }
         batteryCapLabel?.stringValue = BatteryText.label(remaining)
-        batteryLabel?.stringValue = "\(batteryPercent())%"
+        batteryLabel?.stringValue = "\(percent(desc: desc))%"
+        batteryCapLabel?.textColor = .white.withAlphaComponent(0.6)
+        batteryLabel?.textColor = .white
     }
 
-    private func batteryPercent() -> Int {
-        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-              let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return 0 }
-        for ps in list {
-            guard let d = IOPSGetPowerSourceDescription(info, ps)?.takeUnretainedValue() as? [String: Any],
-                  d[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
-                  let cur = d[kIOPSCurrentCapacityKey] as? Int,
-                  let max = d[kIOPSMaxCapacityKey] as? Int, max > 0 else { continue }
-            return cur * 100 / max
-        }
-        return 0
+    private func percent(desc: [String: Any]?) -> Int {
+        guard let d = desc,
+              let cur = d[kIOPSCurrentCapacityKey] as? Int,
+              let max = d[kIOPSMaxCapacityKey] as? Int, max > 0 else { return 0 }
+        return cur * 100 / max
     }
 
     // MARK: - dock
@@ -242,6 +336,12 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             }
             self?.updateDock()
         })
+        observers.append(nc.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                self.applyGlowTrend()
+            })
     }
 
     private func icon(for app: NSRunningApplication) -> NSImage? {
@@ -331,22 +431,43 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     }
 
     private func makeTempsView() -> NSView {
-        tempLabels = []
+        tempValues = []
+        tempCells = []
+        glowCells = (0..<3).map { GlowCellState(tracker: GlowTracker(
+            attention: $0 == 2 ? 36 : 90, alert: $0 == 2 ? 40 : 100)) }
         lastTemps = [-1, -1, -1]
         let row = NSStackView()
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 6
+        row.wantsLayer = true
+        row.layer?.masksToBounds = false
+        row.edgeInsets = NSEdgeInsets(top: 0, left: 24, bottom: 0, right: 24)
         for name in ["CPU°C", "GPU°C", "BAT°C"] {
-            let (col, _, val) = Self.column(name, "--", width: 36)
-            tempLabels.append(val)
+            let cap = NSTextField(labelWithString: name)
+            cap.font = NSFont.systemFont(ofSize: 9, weight: .semibold)
+            cap.textColor = NSColor.white.withAlphaComponent(0.6)
+            cap.alignment = .center
+            let val = ThermalValueView()
+            val.widthAnchor.constraint(equalToConstant: 36).isActive = true
+            val.heightAnchor.constraint(equalToConstant: 19).isActive = true
+            let col = NSStackView(views: [cap, val])
+            col.orientation = .vertical
+            col.spacing = 0
+            col.alignment = .centerX
+            col.widthAnchor.constraint(equalToConstant: 36).isActive = true
+            tempValues.append(val)
+            tempCells.append(col)
             row.addArrangedSubview(col)
         }
+        tempsView = row
         return row
     }
 
-    private func updateTempsTimer() {
-        let want = tbPresented && screenAwake && tempLabels.count == 3
+    var demoOverride = false
+
+    func updateTempsTimer() {
+        let want = tbPresented && screenAwake && !demoOverride && tempValues.count == 3
         if want, tempsTimer == nil {
             let t = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "dev.magicapple.MagicApple.temps", qos: .utility))
             t.schedule(deadline: .now(), repeating: 1.0, leeway: .milliseconds(100))
@@ -359,23 +480,225 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         } else if !want, let t = tempsTimer {
             tempsTimer = nil
             t.cancel()
+            stopGlowMotion()
         }
     }
 
-    private func applyTemps(_ r: PBTemps) {
+    func applyTemps(_ r: PBTemps) {
         if !tempsDescLogged {
             tempsDescLogged = true
             NSLog("temps: %s (pass %.2f ms)", PBSensorsDescription(), r.passMs)
         }
-        let vals = [r.valid & 1 != 0 ? Int(r.cpu.rounded()) : nil,
-                    r.valid & 2 != 0 ? Int(r.gpu.rounded()) : nil,
-                    r.valid & 4 != 0 ? Int(r.battery.rounded()) : nil]
+        let now = CACurrentMediaTime()
+        let temps: [Double?] = [
+            r.valid & 1 != 0 ? Double(r.cpu) : nil,
+            r.valid & 2 != 0 ? Double(r.gpu) : nil,
+            r.valid & 4 != 0 ? Double(r.battery) : nil]
         for i in 0..<3 {
-            let v = vals[i]
-            if v == lastTemps[i] { continue }
-            lastTemps[i] = v ?? -1
-            tempLabels[i].stringValue = v.map { "\($0)°" } ?? "--"
+            let isBattery = i == 2
+            if let t = temps[i] { glowCells[i].tracker.sample(t, at: now) }
+            let intVal = temps[i].map { Int($0.rounded()) }
+            if intVal != lastTemps[i] {
+                let old = lastTemps[i]
+                lastTemps[i] = intVal ?? -1
+                if let v = intVal, let t = temps[i] {
+                    let rgb = isBattery ? ThermalPalette.battery(t) : ThermalPalette.chip(t)
+                    let color = NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1).cgColor
+                    let kf = old >= 0
+                        ? ThermalPalette.keyframes(from: Double(old), to: t, battery: isBattery)
+                            .map { NSColor(srgbRed: $0.r, green: $0.g, blue: $0.b, alpha: 1).cgColor }
+                        : [color]
+                    tempValues[i].set("\(v)°", color: color, keyframes: kf)
+                } else {
+                    tempValues[i].set("--", color: NSColor.white.withAlphaComponent(0.3).cgColor,
+                                      keyframes: [])
+                }
+            }
         }
+        updateGlow(levels: (0..<3).map { temps[$0] == nil ? .none : glowCells[$0].tracker.level })
+    }
+
+    // MARK: - heat glow
+
+    private static let glowAnim = CAMediaTimingFunction(name: .easeInEaseOut)
+
+    private static func sameColors(_ a: [CGColor], _ b: [CGColor]) -> Bool {
+        a.count == b.count && zip(a, b).allSatisfy { ($0.components ?? []) == ($1.components ?? []) }
+    }
+
+    /// One merged heat glow under the whole temps group. The dominant cell
+    /// (highest level, then larger spread, then CPU>GPU>BAT) picks color,
+    /// width and trend motion; position is the spread-weighted mean of the
+    /// active cells' centers. All changes animate 1.2 s in one transaction.
+    private func updateGlow(levels: [GlowLevel]) {
+        guard let host = tempsView else { return }
+        let active = (0..<3).filter { levels[$0] != .none }
+        if active.isEmpty {
+            if let layer = glowLayer {
+                glowLayer = nil
+                glowDominant = -1
+                glowAppliedTrend = .stable
+                glowRisePeriod = 0
+                layer.removeAnimation(forKey: "rise")
+                layer.removeAnimation(forKey: "settle")
+                CATransaction.begin()
+                CATransaction.setAnimationDuration(1.2)
+                CATransaction.setAnimationTimingFunction(Self.glowAnim)
+                CATransaction.setCompletionBlock { layer.removeFromSuperlayer() }
+                layer.opacity = 0
+                CATransaction.commit()
+            }
+            return
+        }
+        host.layoutSubtreeIfNeeded()
+
+        let dom = active.min { a, b in
+            let la = levels[a] == .alert ? 2 : 1, lb = levels[b] == .alert ? 2 : 1
+            if la != lb { return la > lb }
+            let sa = glowCells[a].tracker.spread, sb = glowCells[b].tracker.spread
+            if sa != sb { return sa > sb }
+            return a < b
+        }!
+        var wsum = 0.0, xsum = 0.0
+        for i in active {
+            let w: Double = levels[i] == .alert ? 2 : 1 + glowCells[i].tracker.spread
+            wsum += w
+            xsum += w * Double(tempCells[i].frame.midX)
+        }
+        let isBattery = dom == 2
+        let (rgb, alpha): (RGB, CGFloat) = {
+            switch (isBattery, levels[dom]) {
+            case (false, .attention): return (ThermalPalette.glowWarm, 0.55)
+            case (true, .attention): return (ThermalPalette.glowBatteryWarm, 0.50)
+            case (_, .alert): return (ThermalPalette.glowHot, 0.55)
+            default: return (ThermalPalette.glowWarm, 0)
+            }
+        }()
+        var width: CGFloat = levels[dom] == .alert
+            ? host.bounds.width + 60
+            : 100 + 50 * CGFloat(glowCells[dom].tracker.spread)
+        if active.count >= 2 {
+            let xs = active.map { tempCells[$0].frame.midX }
+            width = max(width, (xs.max()! - xs.min()!) + 100)
+        }
+        let frame = CGRect(x: xsum / wsum - width / 2, y: -4 - 24, width: width, height: 48)
+        let color = NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: alpha).cgColor
+        let colors = [color, CGColor(gray: 0, alpha: 0)]
+
+        let layer: CAGradientLayer
+        if let l = glowLayer {
+            layer = l
+        } else {
+            let l = CAGradientLayer()
+            l.type = .radial
+            l.startPoint = CGPoint(x: 0.5, y: 0.5)
+            l.endPoint = CGPoint(x: 1, y: 1)
+            l.frame = frame
+            l.colors = colors
+            l.opacity = 1
+            host.layer?.insertSublayer(l, at: 0)
+            layer = l
+            glowLayer = l
+        }
+        if layer.frame != frame || !Self.sameColors(layer.colors as? [CGColor] ?? [], colors) {
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(1.2)
+            CATransaction.setAnimationTimingFunction(Self.glowAnim)
+            layer.frame = frame
+            layer.colors = colors
+            CATransaction.commit()
+        }
+        if dom != glowDominant {
+            glowDominant = dom
+            glowAppliedTrend = .stable
+            glowRisePeriod = 0
+            layer.removeAnimation(forKey: "rise")
+            layer.removeAnimation(forKey: "settle")
+        }
+        applyGlowTrend()
+    }
+
+    /// Trend motion on the shared glow layer, driven by the dominant cell.
+    /// Rising = repeating bottom→top travel with fade; falling = one-shot
+    /// settle below; stable = back to rest.
+    private func applyGlowTrend() {
+        guard let layer = glowLayer, glowDominant >= 0 else { return }
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let trend = glowCells[glowDominant].tracker.trend
+        if reduce {
+            layer.removeAnimation(forKey: "rise")
+            layer.removeAnimation(forKey: "settle")
+            layer.position.y = -4
+            layer.opacity = 1
+            glowAppliedTrend = trend
+            return
+        }
+        if case .rising(let rate) = trend, case .rising = glowAppliedTrend {
+            let p = GlowTracker.risePeriod(rate: rate)
+            guard abs(p - glowRisePeriod) > 0.5 else { return }
+            glowRisePeriod = p
+            layer.removeAnimation(forKey: "rise")
+            startRise(layer, period: p)
+            return
+        }
+        guard trend != glowAppliedTrend else { return }
+        glowAppliedTrend = trend
+        layer.removeAnimation(forKey: "rise")
+        layer.removeAnimation(forKey: "settle")
+        switch trend {
+        case .rising(let rate):
+            let p = GlowTracker.risePeriod(rate: rate)
+            glowRisePeriod = p
+            startRise(layer, period: p)
+        case .falling:
+            settle(layer, y: -9, opacity: 0.6, name: CAMediaTimingFunction(name: .easeOut))
+        case .stable:
+            settle(layer, y: -4, opacity: 1, name: Self.glowAnim)
+        }
+    }
+
+    private func startRise(_ layer: CAGradientLayer, period: Double) {
+        let g = CAAnimationGroup()
+        let y = CAKeyframeAnimation(keyPath: "position.y")
+        y.values = [-4, 4]
+        let o = CAKeyframeAnimation(keyPath: "opacity")
+        o.values = [1, 0.35]
+        g.animations = [y, o]
+        g.duration = period
+        g.repeatCount = .infinity
+        g.timingFunction = Self.glowAnim
+        layer.position.y = 4
+        layer.opacity = 0.35
+        layer.add(g, forKey: "rise")
+    }
+
+    private func settle(_ layer: CAGradientLayer, y: CGFloat, opacity: Float,
+                        name: CAMediaTimingFunction) {
+        let g = CAAnimationGroup()
+        let py = CABasicAnimation(keyPath: "position.y")
+        py.toValue = y
+        let po = CABasicAnimation(keyPath: "opacity")
+        po.toValue = opacity
+        g.animations = [py, po]
+        g.duration = 1.2
+        g.timingFunction = name
+        layer.position.y = y
+        layer.opacity = opacity
+        layer.add(g, forKey: "settle")
+    }
+
+    /// Bar minimized / screen asleep: drop the running glow animation.
+    private func stopGlowMotion() {
+        glowLayer?.removeAnimation(forKey: "rise")
+        glowLayer?.removeAnimation(forKey: "settle")
+    }
+
+    /// For the --touchbar-glow-demo stdout line.
+    var glowDebugSummary: String {
+        ["cpu", "gpu", "bat"].enumerated().map { i, n in
+            let g = glowCells[i].tracker
+            return "\(n)=\(g.level) \(g.trend)"
+        }.joined(separator: " | ")
     }
 
     @objc private func activateApp(_ sender: NSButton) {

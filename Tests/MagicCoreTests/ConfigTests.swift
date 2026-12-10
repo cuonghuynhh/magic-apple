@@ -93,7 +93,7 @@ import Foundation
 @Test func labelUnderAnHour() {
     #expect(BatteryText.label(.seconds(2700)) == "45M")
 }
-@Test func labelUnlimited() {
+@Test func labelOnAC() {
     #expect(BatteryText.label(.unlimited) == "∞")
 }
 @Test func labelUnknown() {

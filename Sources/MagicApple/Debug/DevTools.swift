@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import MagicCore
+import PrivateBridge
 import os
 
 /// Bench/selftest entry points invoked by launch flags (--volume-selftest,
@@ -161,5 +162,55 @@ extension AppDelegate {
     }
 
     func targetStr(_ t: Double) -> String { String(format: "%.3f", t) }
+    // MARK: - glow demo
+
+    /// `--touchbar-glow-demo`: feeds synthetic temps through the real
+    /// applyTemps path at 1 Hz so heat-glow levels/trends can be screenshotted
+    /// without a hot machine. Prints levels/trends to stdout each tick.
+    func runGlowDemo() {
+        guard let tb = touchBar else {
+            logger.warning("glow demo: touch bar unavailable")
+            return
+        }
+        tb.demoOverride = true
+        tb.updateTempsTimer()
+        var k = 0
+        Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
+            var r = PBTemps()
+            r.valid = 7
+            r.gpu = 72
+            r.cpu = Self.glowDemoCPU(k)
+            r.battery = k <= 8 ? Float(34) + 0.5 * Float(k) : 38
+            tb.applyTemps(r)
+            FileHandle.standardOutput.write(
+                "glow-demo t=\(k) \(tb.glowDebugSummary)\n".data(using: .utf8)!)
+            k += 1
+        }
+    }
+
+    /// `--temps-trace`: prints the live glow levels/trends (fed by the real
+    /// 1 s sensor path) to stdout each second, for flap/CPU measurement.
+    func runTempsTrace() {
+        var k = 0
+        Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            guard let tb = self?.touchBar else { return }
+            FileHandle.standardOutput.write(
+                "temps-trace t=\(k) \(tb.glowDebugSummary)\n".data(using: .utf8)!)
+            k += 1
+        }
+    }
+
+    /// CPU schedule: 70→92 at +1/s (t≤22), hold 94 for 12 s (t≤35),
+    /// ramp to 102 at +2/s (t≤39), hold 12 s (t≤52), fall −1/s to 85, hold.
+    static func glowDemoCPU(_ k: Int) -> Float {
+        switch k {
+        case ...22: return Float(70 + k)
+        case ...35: return 94
+        case ...39: return Float(94 + 2 * (k - 35))
+        case ...52: return 102
+        case ...69: return Float(102 - (k - 52))
+        default: return 85
+        }
+    }
 }
 #endif

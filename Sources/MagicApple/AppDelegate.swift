@@ -9,7 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var tap: EventTapService?
     var executor: ActionExecutor?
     private var calibrators: [String: Calibrator] = [:]
-    private var touchBar: TouchBarController?
+    var touchBar: TouchBarController?
     private var statusMenu: StatusMenu?
     private var btt: BTTWatcher?
     private let fan = FanService()
@@ -103,6 +103,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if CommandLine.arguments.contains("--volume-bench") {
             runVolumeBench()
+        }
+        if CommandLine.arguments.contains("--touchbar-glow-demo") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { self.runGlowDemo() }
+        }
+        if CommandLine.arguments.contains("--temps-trace") {
+            runTempsTrace()
         }
         #endif
 

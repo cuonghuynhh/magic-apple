@@ -242,7 +242,7 @@ final class ActionExecutor { init(config: () -> AppConfig, volume: VolumeControl
 - HUD: borderless non-activating `NSPanel`, `.statusBar` level, ignores mouse, ~200×36 pt rounded with speaker symbol + bar, bottom-centre of the screen containing the cursor, fades out 0.2 s. Created lazily, kept for reuse.
 - Calibration signals: executor forwards `.discrete` as `fired`, `.nearMiss`, and tab scrub `scrubEnded(netSteps:)` to the app's calibrator (closure `onCalibrationSignal(deviceKey, CalibrationSignal)`).
 
-- [ ] Step 1: Implement. Step 2: `swift build`; run app; with Accessibility granted, verify by script: `osascript` not needed — run a debug-only launch flag `--selftest-actions` that posts ⌥⌘→ into TextEdit? Skip; instead verify `start()` returns true when trusted and logs a warning when not. Step 3: commit `feat: event tap and actions`.
+- [ ] Step 1: Implement. Step 2: `swift build`; run app; verify `EventTapService.start()` returns true when Accessibility is trusted and logs a warning (no crash) when not; the HUD can be shown via debug launch flag `--show-volume-hud` (renders level 0.5 for 2 s; capture with `screencapture -x /tmp/hud.png`). Step 3: commit `feat: event tap and actions`.
 
 ### Task 6: Touch Bar
 

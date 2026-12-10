@@ -215,7 +215,8 @@ sigInt.setEventHandler {
 sigInt.resume()
 
 let listener = NSXPCListener(machServiceName: fanHelperMachService)
-listener.delegate = ListenerDelegate()
+let listenerDelegate = ListenerDelegate()
+listener.delegate = listenerDelegate
 listener.resume()
 logger.notice("ready v\(fanHelperVersion, privacy: .public)")
 dispatchMain()

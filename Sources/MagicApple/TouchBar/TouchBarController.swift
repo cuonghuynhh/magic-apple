@@ -14,6 +14,14 @@ private struct GlowCellState {
 /// CATextLayer masks a plain CALayer whose backgroundColor carries the
 /// thermal color, so color animation runs in the render server and the
 /// text is only re-rasterized when the digits actually change.
+/// Touch-Bar item view that reports a tap through `onTap`. Buttons
+/// can't be the item's root view (they render empty on the bar), and a
+/// covering button hides the content — so the view itself takes touches.
+private final class TapView: NSView {
+    var onTap: (() -> Void)?
+    override func touchesBegan(with event: NSEvent) { onTap?() }
+}
+
 private final class ThermalValueView: NSView {
     private let colorLayer = CALayer()
     private let textLayer = CATextLayer()
@@ -337,7 +345,8 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     /// listening mode. Collapses to zero width when no capable device is
     /// connected — the bar keeps its item list, only the width toggles.
     private func makeAirPodsView() -> NSView {
-        let btn = NSView()
+        let btn = TapView()
+        btn.onTap = { [weak self] in self?.onAirPodsTap?() }
         let cap = NSTextField(labelWithString: "")
         cap.font = NSFont.systemFont(ofSize: 9, weight: .semibold)
         cap.textColor = NSColor.white.withAlphaComponent(0.6)
@@ -364,8 +373,8 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             cap.widthAnchor.constraint(equalToConstant: Self.airPodsContentWidth),
             icon.topAnchor.constraint(equalTo: cap.bottomAnchor, constant: -1),
             icon.centerXAnchor.constraint(equalTo: btn.centerXAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 15),
-            icon.heightAnchor.constraint(equalToConstant: 15),
+            icon.widthAnchor.constraint(equalToConstant: 20),
+            icon.heightAnchor.constraint(equalToConstant: 20),
             dividerR.trailingAnchor.constraint(equalTo: btn.trailingAnchor, constant: -10),
             dividerR.widthAnchor.constraint(equalToConstant: 1),
             dividerR.heightAnchor.constraint(equalToConstant: 22),
@@ -373,20 +382,6 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         ])
         airPodsCapLabel = cap
         airPodsIcon = icon
-        // A borderless NSButton on top makes the whole item tappable —
-        // NSButton as the item's root view doesn't render subviews on
-        // the Touch Bar, so the container must be a plain NSView.
-        let tap = NSButton(title: "", target: self, action: #selector(tapAirPods))
-        tap.isBordered = false
-        tap.setButtonType(.momentaryChange)
-        tap.translatesAutoresizingMaskIntoConstraints = false
-        btn.addSubview(tap)
-        NSLayoutConstraint.activate([
-            tap.leadingAnchor.constraint(equalTo: btn.leadingAnchor),
-            tap.trailingAnchor.constraint(equalTo: btn.trailingAnchor),
-            tap.topAnchor.constraint(equalTo: btn.topAnchor),
-            tap.bottomAnchor.constraint(equalTo: btn.bottomAnchor),
-        ])
         let w = btn.widthAnchor.constraint(equalToConstant: 0)
         w.isActive = true
         airPodsWidthConstraint = w
@@ -394,15 +389,13 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             cap.stringValue = st.cap
             if st.visible {
                 let img = NSImage(systemSymbolName: st.symbol, accessibilityDescription: "AirPods")
-                let conf = NSImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+                let conf = NSImage.SymbolConfiguration(pointSize: 20, weight: .regular)
                 icon.image = img?.withSymbolConfiguration(conf) ?? img
             }
             w.constant = st.visible ? Self.airPodsContentWidth + 22 : 0
         }
         return btn
     }
-
-    @objc private func tapAirPods() { onAirPodsTap?() }
 
     /// Updates the item. `visible` toggles the zero-width collapse; cap is
     /// the mode label, symbol an SF Symbol name already resolved.
@@ -412,7 +405,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         airPodsCapLabel?.stringValue = cap
         if visible {
             let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: "AirPods")
-            let conf = NSImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+            let conf = NSImage.SymbolConfiguration(pointSize: 20, weight: .regular)
             airPodsIcon?.image = img?.withSymbolConfiguration(conf) ?? img
         }
         airPodsWidthConstraint?.constant =

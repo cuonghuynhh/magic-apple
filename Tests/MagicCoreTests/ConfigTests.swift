@@ -1,0 +1,35 @@
+import Testing
+import Foundation
+@testable import MagicCore
+
+@Test func defaultHasSevenBindingsInOrder() {
+    let b = AppConfig.default.bindings
+    #expect(b.count == 7)
+    #expect(b[0].trigger == .tap(fingers: 3) && b[0].actions == [.middleClick])
+    #expect(b[1].trigger == .click(fingers: 4) && b[1].actions == [.keyShortcut(KeyShortcut(keyCode: 13, modifiers: [.command]))])
+    #expect(b[2].trigger == .tipTap(side: .left) && b[2].actions == [.keyShortcut(KeyShortcut(keyCode: 123, modifiers: [.option, .command]))])
+    #expect(b[3].trigger == .tipTap(side: .right) && b[3].actions == [.keyShortcut(KeyShortcut(keyCode: 124, modifiers: [.option, .command]))])
+    #expect(b[4].trigger == .edgeSlide(edge: .left, fingers: 1) && b[4].actions == [.volumeSlider])
+    #expect(b[5].trigger == .swipe(fingers: 3, direction: .down) && b[5].actions == [.openApp(bundleID: "com.apple.finder")])
+    #expect(b[6].trigger == .horizontalDrag(fingers: 3) && b[6].actions == [.tabScrub])
+    #expect(b.allSatisfy { $0.enabled })
+    #expect(AppConfig.default.touchBar == [.dateTime(format: "EEE dd/MM h:mm a"), .batteryRemaining, .dock])
+    #expect(AppConfig.default.calibrationEnabled)
+    #expect(AppConfig.default.version == 1)
+}
+
+@Test func configRoundTripsThroughJSON() throws {
+    let data = try JSONEncoder().encode(AppConfig.default)
+    #expect(try JSONDecoder().decode(AppConfig.self, from: data) == AppConfig.default)
+}
+
+@Test func thresholdAdjustClamps() {
+    var t = Thresholds.default
+    t.adjust(.tapMaxDuration, by: 100)
+    #expect(t[.tapMaxDuration] == 0.30)
+    t.adjust(.tapMaxDuration, by: -100)
+    #expect(t[.tapMaxDuration] == 0.12)
+    var t2 = Thresholds.default
+    t2.adjust(.tabStepMM, by: 1)
+    #expect(t2[.tabStepMM] == 10.5)
+}

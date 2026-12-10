@@ -37,3 +37,31 @@ Debug gesture logging: `defaults write dev.magicapple.MagicApple debugGestures -
 Private frameworks (MultitouchSupport, DFRFoundation) are loaded at runtime
 via `dlopen` in `Sources/PrivateBridge`; they are never linked. Missing
 symbols must disable the feature, never crash.
+
+## Build / install
+
+```sh
+scripts/make-signing-cert.sh     # one-time: self-signed "MagicApple Local Signing" in login keychain
+scripts/build-app.sh             # release build → build/MagicApple.app, codesigned (--options runtime)
+scripts/build-app.sh --install   # + install to /Applications and launch
+```
+
+If the signing identity isn't trusted, `build-app.sh` falls back to ad-hoc
+signing with a warning. `make-signing-cert.sh` prints the manual
+`security add-trusted-cert` command if its non-interactive trust fails.
+
+## Debug flags
+
+- `defaults write dev.magicapple.MagicApple.prefs debugGestures -bool YES` — device enumeration, DFR symbol resolution, frame-rate-while-touching logs (subsystem `dev.magicapple.MagicApple`, `log show/stream`). NOTE: the suite is `.prefs` — `UserDefaults(suiteName: bundleID)` is invalid for bundled apps.
+- `--show-volume-hud` — renders HUD at 50% for 2 s and dumps `/tmp/hud.png`.
+- `--touchbar-cycle` — presents the Touch Bar, minimizes at +2 s, re-presents at +3.5 s (verify with `screencapture -b`).
+- `--no-onboarding` — skips the first-run NSAlert.
+- `TOUCHBAR_PLACEMENT=0|1` env — use `presentSystemModalTouchBar:placement:systemTrayItemIdentifier:` instead of the 2-arg selector.
+
+## Hardware-only verification
+
+Event-tap gesture suppression, pointer hold/replay, hot-plug restart
+(Bluetooth trackpad), calibration learning, and Touch Bar ✕/tray taps need
+physical input — unit tests cover the engines only. Watch
+`log stream --predicate 'subsystem == "dev.magicapple.MagicApple"'` while
+touching to see frame rates and whether stationary fingers still emit frames.

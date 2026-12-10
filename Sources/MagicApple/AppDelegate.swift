@@ -16,7 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var btt: BTTWatcher?
     private var permissionTimer: Timer?
     private let store = ConfigStore.shared
-    private lazy var defaults = UserDefaults(suiteName: "dev.magicapple.MagicApple")
+    private lazy var defaults = UserDefaults(suiteName: "dev.magicapple.MagicApple.prefs")
     private lazy var debug = defaults?.bool(forKey: "debugGestures") ?? false
 
     private var gesturesEnabled: Bool {

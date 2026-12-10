@@ -23,7 +23,7 @@ final class MultitouchService {
     private let onEvents: (_ deviceKey: String, _ geometry: DeviceGeometry, _ events: [GestureEvent]) -> Void
     private let lock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
     private let logger = Logger(subsystem: "dev.magicapple.MagicApple", category: "multitouch")
-    private let debug = UserDefaults(suiteName: "dev.magicapple.MagicApple")?.bool(forKey: "debugGestures") ?? false
+    private let debug = UserDefaults(suiteName: "dev.magicapple.MagicApple.prefs")?.bool(forKey: "debugGestures") ?? false
     private var tickTimer: DispatchSourceTimer?
     private var wakeObservers: [NSObjectProtocol] = []
     private var ioPort: IONotificationPortRef?

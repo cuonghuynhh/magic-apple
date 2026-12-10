@@ -99,7 +99,7 @@ private func manualRPM(_ c: FanCommand) -> Double? {
                                                           now: Double(i) + 0.5))) ?? 0) }
     }
     // after the hold settles, oscillation amplitude stays within ramp noise
-    let tail = rpms.suffix(20)
+    let tail = Array(rpms.suffix(20))
     #expect((tail.max()! - tail.min()!) < lim.maxRPM - lim.minRPM)
     var dips = 0
     for i in 1..<tail.count where tail[i] < tail[i - 1] - 1 { dips += 1 }

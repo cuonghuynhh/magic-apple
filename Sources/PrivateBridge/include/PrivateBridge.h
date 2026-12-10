@@ -24,5 +24,6 @@ void PBDeviceStart(void *device, PBFrameHandler handler, void *ctx);
 void PBDeviceStop(void *device);
 
 #import "TouchBarPrivate.h"
+#import "Sensors.h"
 
 #endif

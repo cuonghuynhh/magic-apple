@@ -8,6 +8,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private static let idDateTime = NSTouchBarItem.Identifier("dev.magicapple.MagicApple.datetime")
     private static let idBattery = NSTouchBarItem.Identifier("dev.magicapple.MagicApple.battery")
     private static let idDock = NSTouchBarItem.Identifier("dev.magicapple.MagicApple.dock")
+    private static let idTemps = NSTouchBarItem.Identifier("dev.magicapple.MagicApple.temps")
     private static let idTray = NSTouchBarItem.Identifier(trayIdentifier)
     private static let idEscDummy = NSTouchBarItem.Identifier("dev.magicapple.MagicApple.escdummy")
 
@@ -23,6 +24,12 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private var observers: [NSObjectProtocol] = []
     private var dateFormat = "EEE dd/MM h:mm a"
     private var started = false
+    private var tempLabels: [NSTextField] = []
+    private var lastTemps: [Int] = [-1, -1, -1]
+    private var tempsTimer: DispatchSourceTimer?
+    private var tempsDescLogged = false
+    private var screenAwake = true
+    private var tbPresented = false
     private lazy var formatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -69,6 +76,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             case .dateTime: ids.append(Self.idDateTime)
             case .batteryRemaining: ids.append(Self.idBattery)
             case .dock: ids.append(Self.idDock)
+            case .temperatures: ids.append(Self.idTemps)
             }
         }
         bar.defaultItemIdentifiers = ids
@@ -77,10 +85,14 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         PBShowsCloseBoxWhenFrontmost(false)
         PBPresentSystemModal(bar, Self.trayIdentifier, -1)
         PBSetControlStripPresence(Self.trayIdentifier, true)
+        tbPresented = true
+        updateTempsTimer()
     }
 
     func minimize() {
         guard let bar else { return }
+        tbPresented = false
+        updateTempsTimer()
         PBMinimizeSystemModal(bar)
     }
 
@@ -124,6 +136,10 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             item.view = scroll
             dockHost = scroll
             updateDock()
+            return item
+        case Self.idTemps:
+            let item = NSCustomTouchBarItem(identifier: identifier)
+            item.view = makeTempsView()
             return item
         case Self.idEscDummy:
             let v = NSView(frame: .zero)
@@ -191,6 +207,16 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         let nc = NSWorkspace.shared.notificationCenter
         observers.append(nc.addObserver(forName: NSWorkspace.didLaunchApplicationNotification,
                                         object: nil, queue: .main) { [weak self] _ in self?.updateDock() })
+        observers.append(nc.addObserver(forName: NSWorkspace.screensDidSleepNotification,
+                                        object: nil, queue: .main) { [weak self] _ in
+            self?.screenAwake = false
+            self?.updateTempsTimer()
+        })
+        observers.append(nc.addObserver(forName: NSWorkspace.screensDidWakeNotification,
+                                        object: nil, queue: .main) { [weak self] _ in
+            self?.screenAwake = true
+            self?.updateTempsTimer()
+        })
         observers.append(nc.addObserver(forName: NSWorkspace.didTerminateApplicationNotification,
                                         object: nil, queue: .main) { [weak self] note in
             if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
@@ -252,8 +278,72 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         ])
         let size = stack.fittingSize
         doc.frame = NSRect(origin: .zero, size: size)
-        scroll.widthAnchor.constraint(equalToConstant: size.width).isActive = true
+        // 9.5 icon slots (24 pt + 8 pt spacing each) + 8 pt of edge insets
+        scroll.widthAnchor.constraint(equalToConstant: min(size.width, 8 + 9.5 * 32)).isActive = true
         scroll.documentView = doc
+    }
+
+    // MARK: - temperatures
+
+    private func makeTempsView() -> NSView {
+        tempLabels = []
+        lastTemps = [-1, -1, -1]
+        let names = ["CPU°C", "GPU°C", "BAT°C"]
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 6
+        for name in names {
+            let cap = NSTextField(labelWithString: name)
+            cap.font = NSFont.systemFont(ofSize: 9, weight: .semibold)
+            cap.textColor = NSColor.white.withAlphaComponent(0.65)
+            cap.alignment = .center
+            let val = NSTextField(labelWithString: "--")
+            val.font = NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .bold)
+            val.textColor = .white
+            val.alignment = .center
+            tempLabels.append(val)
+            let col = NSStackView(views: [cap, val])
+            col.orientation = .vertical
+            col.spacing = 0
+            col.alignment = .centerX
+            col.widthAnchor.constraint(equalToConstant: 36).isActive = true
+            row.addArrangedSubview(col)
+        }
+        return row
+    }
+
+    private func updateTempsTimer() {
+        let want = tbPresented && screenAwake && tempLabels.count == 3
+        if want, tempsTimer == nil {
+            let t = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "dev.magicapple.MagicApple.temps", qos: .utility))
+            t.schedule(deadline: .now(), repeating: 1.0, leeway: .milliseconds(100))
+            t.setEventHandler { [weak self] in
+                let r = PBSensorsRead()
+                DispatchQueue.main.async { self?.applyTemps(r) }
+            }
+            tempsTimer = t
+            t.resume()
+        } else if !want, let t = tempsTimer {
+            tempsTimer = nil
+            t.cancel()
+        }
+    }
+
+    private func applyTemps(_ r: PBTemps) {
+        if !tempsDescLogged {
+            tempsDescLogged = true
+            NSLog("temps: %s (pass %.2f ms)", PBSensorsDescription(), r.passMs)
+        }
+        let vals = [r.valid & 1 != 0 ? Int(r.cpu.rounded()) : nil,
+                    r.valid & 2 != 0 ? Int(r.gpu.rounded()) : nil,
+                    r.valid & 4 != 0 ? Int(r.battery.rounded()) : nil]
+        for i in 0..<3 {
+            let v = vals[i]
+            if v == lastTemps[i] { continue }
+            lastTemps[i] = v ?? -1
+            tempLabels[i].stringValue = v.map { "\($0)°" } ?? "--"
+        }
     }
 
     @objc private func activateApp(_ sender: NSButton) {

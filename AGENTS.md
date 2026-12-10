@@ -54,6 +54,7 @@ signing with a warning. `make-signing-cert.sh` prints the manual
 
 - `defaults write dev.magicapple.MagicApple.prefs debugGestures -bool YES` — device enumeration, DFR symbol resolution, frame-rate-while-touching logs (subsystem `dev.magicapple.MagicApple`, `log show/stream`). NOTE: the suite is `.prefs` — `UserDefaults(suiteName: bundleID)` is invalid for bundled apps.
 - `--touchbar-cycle` — presents the Touch Bar, minimizes at +2 s, re-presents at +3.5 s (verify with `screencapture -b`).
+- Temperatures widget: a 1 s DispatchSourceTimer (tolerance 0.1 s) is the one intentional polling timer besides the minute clock — runs only while the bar is presented and the screen is awake; sensor reads happen on a utility queue (~6 ms/pass on M2, 33 SMC keys). SMC key discovery: index enumeration is a stub on Apple Silicon (every index returns #KEY), so `Tp*`, `Tg*`, `TB?T` names are probed directly; lists logged once via `temps: cpu=… gpu=… bat=…`.
 - Volume gesture stats: one `.notice` line per edge-slide gesture end; with debugGestures, a CSV per gesture is also written to `~/Library/Logs/MagicApple/vol-trace-<ts>.csv` (last 20 kept) (`vol gesture: frames=… coarse=… fine=… jumps=… keysTimedOut=… catchUpMs=…`).
 - `--volume-bench` — synthetic edge-slide swipes through ActionExecutor; logs settle time / maxErr / keys posted (compares hybrid vs prior keys-only design).
 - `--no-onboarding` — skips the first-run NSAlert.

@@ -13,9 +13,9 @@ import Foundation
     #expect(b[5].trigger == .swipe(fingers: 3, direction: .down) && b[5].actions == [.openApp(bundleID: "com.apple.finder")])
     #expect(b[6].trigger == .horizontalDrag(fingers: 3) && b[6].actions == [.tabScrub])
     #expect(b.allSatisfy { $0.enabled })
-    #expect(AppConfig.default.touchBar == [.dateTime(format: "EEE dd/MM h:mm a"), .batteryRemaining, .dock])
+    #expect(AppConfig.default.touchBar == [.dateTime(format: "EEE dd/MM h:mm a"), .batteryRemaining, .dock, .temperatures])
     #expect(AppConfig.default.calibrationEnabled)
-    #expect(AppConfig.default.version == 1)
+    #expect(AppConfig.default.version == 2)
 }
 
 @Test func configRoundTripsThroughJSON() throws {
@@ -51,4 +51,28 @@ import Foundation
     """.data(using: .utf8)!
     let cfg = try JSONDecoder().decode(AppConfig.self, from: json)
     #expect(cfg.calibrationEnabled == true)
+}
+
+@Test func defaultIncludesTemperatures() {
+    #expect(AppConfig.default.touchBar.contains(.temperatures))
+}
+
+@Test func v1ConfigMigratesAddingTemperatures() throws {
+    let v1 = AppConfig(version: 1, bindings: [],
+                       touchBar: [.dateTime(format: "x"), .batteryRemaining, .dock],
+                       calibrationEnabled: true)
+    let m = AppConfig.migrated(v1)
+    #expect(m.version == 2)
+    #expect(m.touchBar == [.dateTime(format: "x"), .batteryRemaining, .dock, .temperatures])
+}
+
+@Test func v1ConfigWithoutDockAppendsTemperatures() {
+    let v1 = AppConfig(version: 1, bindings: [],
+                       touchBar: [.batteryRemaining], calibrationEnabled: true)
+    #expect(AppConfig.migrated(v1).touchBar == [.batteryRemaining, .temperatures])
+}
+
+@Test func v2ConfigUnchanged() {
+    let v2 = AppConfig.default
+    #expect(AppConfig.migrated(v2) == v2)
 }

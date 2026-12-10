@@ -45,6 +45,7 @@ public enum TouchBarWidget: Codable, Hashable {
     case dateTime(format: String)
     case batteryRemaining
     case dock
+    case temperatures
 }
 
 public struct AppConfig: Codable, Equatable {
@@ -84,8 +85,25 @@ public struct AppConfig: Codable, Equatable {
         fourFingerClickForceRatio = min(max(ratio, 1.0), 2.0)
     }
 
+    /// Migrates a decoded config to the current version. v2 adds the
+    /// temperatures widget after the dock.
+    public static func migrated(_ cfg: AppConfig) -> AppConfig {
+        var c = cfg
+        if c.version < 2 {
+            if !c.touchBar.contains(.temperatures) {
+                if let i = c.touchBar.firstIndex(of: .dock) {
+                    c.touchBar.insert(.temperatures, at: i + 1)
+                } else {
+                    c.touchBar.append(.temperatures)
+                }
+            }
+            c.version = 2
+        }
+        return c
+    }
+
     public static let `default` = AppConfig(
-        version: 1,
+        version: 2,
         bindings: [
             Binding(trigger: .tap(fingers: 3), actions: [.middleClick]),
             Binding(trigger: .click(fingers: 4), actions: [.keyShortcut(KeyShortcut(keyCode: 13, modifiers: [.command]))]),
@@ -95,7 +113,7 @@ public struct AppConfig: Codable, Equatable {
             Binding(trigger: .swipe(fingers: 3, direction: .down), actions: [.openApp(bundleID: "com.apple.finder")]),
             Binding(trigger: .horizontalDrag(fingers: 3), actions: [.tabScrub]),
         ],
-        touchBar: [.dateTime(format: "EEE dd/MM h:mm a"), .batteryRemaining, .dock],
+        touchBar: [.dateTime(format: "EEE dd/MM h:mm a"), .batteryRemaining, .dock, .temperatures],
         calibrationEnabled: true
     )
 }

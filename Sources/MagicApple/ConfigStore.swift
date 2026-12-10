@@ -25,7 +25,9 @@ final class ConfigStore {
 
         if let data = try? Data(contentsOf: configURL),
            let cfg = try? JSONDecoder().decode(AppConfig.self, from: data) {
-            config = cfg
+            let m = AppConfig.migrated(cfg)
+            config = m
+            if m != cfg { save() }
         } else {
             if FileManager.default.fileExists(atPath: configURL.path) {
                 let bak = configURL.appendingPathExtension("bak")

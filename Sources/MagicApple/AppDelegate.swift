@@ -90,15 +90,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let airPods = AirPodsService()
         self.airPods = airPods
+        let modeIcons = ModeIcons()
         airPods.onUpdate = { [weak self] in
             guard let self else { return }
             if let tid = airPods.targetDeviceID,
                let dev = airPods.deviceList.first(where: { $0.id == tid }) {
-                self.touchBar?.setAirPods(cap: dev.mode?.touchBarCap ?? "…",
-                                          symbolName: airPods.symbolName(for: dev),
-                                          visible: true)
+                self.touchBar?.setAirPods(
+                    cap: dev.mode?.touchBarCap ?? "…",
+                    modeIcon: dev.mode.flatMap { modeIcons.image(productID: dev.productID, mode: $0) },
+                    symbolName: airPods.symbolName(for: dev),
+                    visible: true)
             } else {
-                self.touchBar?.setAirPods(cap: "", symbolName: "airpods", visible: false)
+                self.touchBar?.setAirPods(cap: "", modeIcon: nil,
+                                          symbolName: "airpods", visible: false)
             }
         }
         touchBar?.onAirPodsTap = { [weak self] in

@@ -1,0 +1,11 @@
+{
+  "default": {
+    "off": ["text:OFF"],
+    "noiseCancellation": ["asset:HeadphoneCommonUIKit/Noise Cancellation"],
+    "transparency": ["asset:HeadphoneCommonUIKit/Transparency"],
+    "adaptive": ["privateSymbol:person.and.sparkles.fill"]
+  },
+  "products": {
+    "0x201B": {}
+  }
+}

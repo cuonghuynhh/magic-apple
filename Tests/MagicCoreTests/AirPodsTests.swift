@@ -1,4 +1,6 @@
 import Testing
+import Foundation
+
 @testable import MagicCore
 
 // MARK: - ListeningModeCycle
@@ -94,4 +96,48 @@ import Testing
     #expect(KeyShortcut(keyCode: 96, modifiers: [.command, .shift]).display == "⇧⌘F5")
     #expect(KeyShortcut(keyCode: 96, modifiers: []).display == "F5")
     #expect(KeyShortcut(keyCode: 49, modifiers: [.command]).display == "⌘␣")
+}
+
+// MARK: - ModeIconTable
+
+private func tableJSON(_ s: String) -> Data { s.data(using: .utf8)! }
+
+@Test func modeIconTableProductOverridesDefault() {
+    let bundle = tableJSON(#"{"default":{"adaptive":["privateSymbol:a"]},"products":{"0x201B":{"adaptive":["asset:FW/N","symbol:b"]}}}"#)
+    let t = ModeIconTable(bundle: bundle, user: nil)
+    #expect(t.sources(productID: 0x201B, mode: .adaptive)
+        == [.asset(framework: "FW", name: "N"), .symbol("b"), .privateSymbol("a")])
+}
+
+@Test func modeIconTableMissingProductFallsToDefault() {
+    let t = ModeIconTable(bundle: tableJSON(#"{"default":{"off":["text:OFF"]}}"#), user: nil)
+    #expect(t.sources(productID: 0x9999, mode: .off) == [.text("OFF")])
+}
+
+@Test func modeIconTableUserPrecedence() {
+    let bundle = tableJSON(#"{"default":{"adaptive":["symbol:old"]},"products":{"0x201B":{"adaptive":["symbol:prod"]}}}"#)
+    let user = tableJSON(#"{"default":{"adaptive":["privateSymbol:new"]}}"#)
+    let t = ModeIconTable(bundle: bundle, user: user)
+    // user "default" replaces bundled default; product list still comes first
+    #expect(t.sources(productID: 0x201B, mode: .adaptive) == [.symbol("prod"), .privateSymbol("new")])
+    #expect(t.sources(productID: 0x9999, mode: .adaptive) == [.privateSymbol("new")])
+}
+
+@Test func modeIconTableUnknownModeKeysIgnored() {
+    let t = ModeIconTable(bundle: tableJSON(#"{"default":{"spatial":["symbol:x"],"off":["text:OFF"]}}"#), user: nil)
+    #expect(t.sources(productID: 0x201B, mode: .off) == [.text("OFF")])
+}
+
+@Test func modeIconTableEmptyGivesNoSources() {
+    let t = ModeIconTable(bundle: nil, user: nil)
+    #expect(t.sources(productID: 0x201B, mode: .adaptive).isEmpty)
+}
+
+@Test func modeIconSourceParses() {
+    #expect(ModeIconSource("asset:HeadphoneCommonUIKit/Noise Cancellation")
+        == .asset(framework: "HeadphoneCommonUIKit", name: "Noise Cancellation"))
+    #expect(ModeIconSource("privateSymbol:person.and.sparkles.fill") == .privateSymbol("person.and.sparkles.fill"))
+    #expect(ModeIconSource("symbol:airpods") == .symbol("airpods"))
+    #expect(ModeIconSource("text:OFF") == .text("OFF"))
+    #expect(ModeIconSource("bogus:x") == nil)
 }

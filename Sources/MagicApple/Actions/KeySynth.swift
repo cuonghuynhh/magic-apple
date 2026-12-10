@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import MagicCore
 
@@ -91,5 +92,32 @@ enum KeySynth {
             up.flags = f
             up.post(tap: .cghidEventTap)
         }
+    }
+}
+
+// MARK: - media keys (native system HUD)
+
+extension KeySynth {
+    private static let keyTypeSoundUp = 0
+    private static let keyTypeSoundDown = 1
+
+    /// One ⇧⌥ media-key press = exactly 1/64 of the volume range and shows
+    /// the genuine macOS volume HUD.
+    static func volumeStep(up: Bool) {
+        let keyType = up ? keyTypeSoundUp : keyTypeSoundDown
+        postMediaKey(keyType: keyType, down: true)
+        postMediaKey(keyType: keyType, down: false)
+    }
+
+    private static func postMediaKey(keyType: Int, down: Bool) {
+        let state = down ? 0xA : 0xB
+        let flagBits = down ? 0xa00 : 0xb00
+        let flags = NSEvent.ModifierFlags(rawValue: UInt(flagBits))
+            .union([.shift, .option])
+        guard let ns = NSEvent.otherEvent(with: .systemDefined, location: .zero,
+                                          modifierFlags: flags, timestamp: 0,
+                                          windowNumber: 0, context: nil, subtype: 8,
+                                          data1: (keyType << 16) | (state << 8), data2: -1) else { return }
+        ns.cgEvent?.post(tap: .cghidEventTap)
     }
 }

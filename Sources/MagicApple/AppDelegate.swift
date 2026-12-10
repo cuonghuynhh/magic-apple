@@ -8,7 +8,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var mt: MultitouchService?
     private var tap: EventTapService?
     private var executor: ActionExecutor?
-    private let volume = VolumeController()
     private var calibrators: [String: Calibrator] = [:]
     private var touchBar: TouchBarController?
     private var statusMenu: StatusMenu?
@@ -25,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let config = store.config
-        let executor = ActionExecutor(config: { self.store.config }, volume: volume)
+        let executor = ActionExecutor(config: { self.store.config })
         executor.tabStepMM = { key in self.store.thresholds(for: key)[.tabStepMM] }
         executor.onCalibrationSignal = { [weak self] key, signal in
             guard let self, self.store.config.calibrationEnabled else { return }
@@ -184,18 +183,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func runVolumeSelftest() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            guard let g = self.volume.beginGesture() else {
-                self.logger.notice("volume selftest: unsupported output device")
+            guard let before = VolumeController.currentVolume() else {
+                self.logger.notice("volume selftest: cannot read volume")
                 return
             }
-            let before = g.startVolume
             self.logger.notice("volume selftest: before=\(before, format: .fixed(precision: 3))")
-            self.volume.setVolume(g, before + 0.05)
+            for _ in 0..<4 { KeySynth.volumeStep(up: true) }
+            self.logger.notice("volume selftest: posted 4 up steps")
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                self.volume.setVolume(g, before)
+                for _ in 0..<4 { KeySynth.volumeStep(up: false) }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                    self.volume.endGesture()
-                    let after = self.volume.readVolume(g)
+                    let after = VolumeController.currentVolume()
                     self.logger.notice("volume selftest: after=\(after ?? -1, format: .fixed(precision: 3))")
                 }
             }

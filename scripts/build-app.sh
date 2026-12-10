@@ -50,10 +50,10 @@ codesign -dv "$APP" 2>&1 | grep -E "Signature|Identifier" || true
 
 if [ "${1:-}" = "--install" ]; then
     pkill -x MagicApple 2>/dev/null || true
-    # Remove the stale smd-submitted job BEFORE replacing the bundle —
-    # its LWCR binds the old binary and every spawn fails EX_CONFIG
-    # until re-registered. The BTM registration itself survives; the
-    # new app re-registers (LaunchAtLogin.refresh) on launch.
+    # Remove the loaded job BEFORE replacing the bundle — a stale
+    # smd-submitted job's LWCR binds the old binary and every spawn
+    # fails EX_CONFIG until re-registered. The BTM registration itself
+    # survives bootout.
     launchctl bootout "gui/$(id -u)/dev.magicapple.MagicApple.agent" 2>/dev/null || true
     sleep 0.5
     rm -rf /Applications/MagicApple.app

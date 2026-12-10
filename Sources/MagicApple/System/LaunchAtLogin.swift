@@ -18,36 +18,50 @@ enum LaunchAtLogin {
 
     static func set(_ on: Bool) {
         prefs?.set(on, forKey: intentKey)
+        if !on,
+           ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"]
+               == "dev.magicapple.MagicApple.agent" {
+            // unregister() tears down an smd-submitted job and kills its
+            // children — us. Arm a relauncher spawned by launchd itself
+            // (asuser), outside the job being torn down, that waits for
+            // the teardown then re-opens the app unmonitored. (If we are
+            // a bootstrapped child we survive unregister and the extra
+            // instance exits via the single-instance guard.)
+            let relaunch = Process()
+            relaunch.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+            relaunch.arguments = ["asuser", "\(getuid())", "/bin/sh", "-c",
+                                  "sleep 3; open \(Bundle.main.bundleURL.path)"]
+            try? relaunch.run()
+        }
         do {
             if on { try agent.register() }
             else { try agent.unregister() }
         } catch {
             logger.error("SMAppService failed: \(error.localizedDescription, privacy: .public)")
         }
-        if !on {
-            // unregister() only drops the BTM registration — a job that
-            // was loaded out-of-band (launchctl bootstrap by the install
-            // script) stays loaded and would keep the KeepAlive watchdog
-            // alive. Remove it; if we are its child we go with it.
-            let uid = getuid()
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/bin/sh")
-            p.arguments = ["-c", "sleep 0.5; launchctl bootout gui/\(uid)/dev.magicapple.MagicApple.agent"]
-            try? p.run()
-            if ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"]
-                == "dev.magicapple.MagicApple.agent" {
-                exit(0)
-            }
-        }
+        // Toggling OFF must never quit the app. A bootstrapped job stays
+        // loaded after unregister and may keep watching this session —
+        // harmless, and gone at logout; the install script honours
+        // intent=0 (no bootstrap).
     }
 
-    /// Re-apply the persisted intent when the registration was lost
-    /// (e.g. the job was bootout'd before a bundle replace and the user
-    /// later toggled state can't be told apart from a stale submission).
+    /// Re-apply the persisted intent only when the registration was
+    /// actually removed (.notRegistered). .requiresApproval means the
+    /// user disabled it in System Settings → Login Items; .notFound
+    /// means the plist isn't visible to BTM — either way re-registering
+    /// on every launch would fight the user's choice and spam the
+    /// "login item added" notification.
     static func repairIfNeeded() {
-        guard prefs?.bool(forKey: intentKey) == true, agent.status != .enabled else { return }
-        set(true)
-        logger.notice("re-registered agent from persisted launch-at-login intent")
+        guard prefs?.bool(forKey: intentKey) == true else { return }
+        switch agent.status {
+        case .enabled:
+            return
+        case .notRegistered:
+            set(true)
+            logger.notice("re-registered agent from persisted launch-at-login intent")
+        default:
+            logger.notice("launch-at-login intent is on but agent status is \(agent.status.rawValue) — not re-registering")
+        }
     }
 
     /// Re-submit the agent registration. Needed after the app bundle is

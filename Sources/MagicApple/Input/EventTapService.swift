@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import CoreGraphics
 import MagicCore
 import os
@@ -17,6 +18,10 @@ final class EventTapService {
     private var holdSafety: DispatchWorkItem?
     private var swallowingLeftUp = false
     private var swallowingRightUp = false
+    private var pending4: (gate: FourFingerClickGate, trig: Trigger, beganAt: Double, reason: String)?
+    private var loggedNoPressure = false
+    var clickForce: () -> Double = { 0.5 }
+    private lazy var debug = UserDefaults(suiteName: "dev.magicapple.MagicApple.prefs")?.bool(forKey: "debugGestures") ?? false
     private let logger = Logger(subsystem: "dev.magicapple.MagicApple", category: "eventtap")
 
     init(consumeClick: @escaping () -> Trigger?, onClickTrigger: @escaping (Trigger) -> Void) {
@@ -30,7 +35,8 @@ final class EventTapService {
         let mask: CGEventMask =
             (1 << CGEventType.leftMouseDown.rawValue) | (1 << CGEventType.leftMouseUp.rawValue) |
             (1 << CGEventType.rightMouseDown.rawValue) | (1 << CGEventType.rightMouseUp.rawValue) |
-            (1 << CGEventType.mouseMoved.rawValue) | (1 << CGEventType.leftMouseDragged.rawValue)
+            (1 << CGEventType.mouseMoved.rawValue) | (1 << CGEventType.leftMouseDragged.rawValue) |
+            (1 << 34)   // pressure
         let ctx = Unmanaged.passUnretained(self).toOpaque()
         guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
                                            options: .defaultTap, eventsOfInterest: mask,
@@ -112,10 +118,36 @@ final class EventTapService {
         case .leftMouseDown:
             if let trig = consumeClick() {
                 swallowingLeftUp = true
+                if trig == .click(fingers: 4) {
+                    var g = FourFingerClickGate(threshold: clickForce())
+                    g.begin(at: CACurrentMediaTime())
+                    pending4 = (g, trig, CACurrentMediaTime(), "none")
+                    return nil
+                }
                 DispatchQueue.main.async { self.onClickTrigger(trig) }
                 return nil
             }
         case .leftMouseUp:
+            if var p = pending4 {
+                swallowingLeftUp = false
+                let fired = p.gate.end(at: CACurrentMediaTime())
+                if fired {
+                    p.reason = "fallback"
+                    if p.gate.pressureEvents == 0, !loggedNoPressure {
+                        loggedNoPressure = true
+                        logger.notice("click4: no pressure events")
+                    }
+                }
+                pending4 = p
+                reportClick4()
+                if fired {
+                    haptic()
+                    let trig = p.trig
+                    DispatchQueue.main.async { self.onClickTrigger(trig) }
+                }
+                pending4 = nil
+                return nil
+            }
             if swallowingLeftUp { swallowingLeftUp = false; return nil }
         case .rightMouseDown:
             if suppressesSecondaryClick?() == true {
@@ -134,8 +166,31 @@ final class EventTapService {
                 }
             }
         default:
+            if type.rawValue == 34, var p = pending4,
+               let ns = NSEvent(cgEvent: event) {
+                if p.gate.pressure(Double(ns.pressure), stage: ns.stage) {
+                    p.reason = ns.stage >= 2 ? "stage" : "pressure"
+                    pending4 = p
+                    reportClick4()
+                    haptic()
+                    let trig = p.trig
+                    DispatchQueue.main.async { self.onClickTrigger(trig) }
+                } else {
+                    pending4 = p
+                }
+            }
             break
         }
         return Unmanaged.passUnretained(event)
+    }
+
+    private func haptic() {
+        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+    }
+
+    private func reportClick4() {
+        guard debug, let p = pending4 else { return }
+        let g = p.gate
+        logger.notice("click4: pressureEvents=\(g.pressureEvents) maxPressure=\(g.maxPressure, format: .fixed(precision: 2)) maxStage=\(g.maxStage) fired=\(g.fired) reason=\(p.reason) durationMs=\((CACurrentMediaTime() - p.beganAt) * 1000, format: .fixed(precision: 0))")
     }
 }

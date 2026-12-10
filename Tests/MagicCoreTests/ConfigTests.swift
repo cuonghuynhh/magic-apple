@@ -42,3 +42,11 @@ import Foundation
     #expect(cfg.volumeGain == 1.25)
     #expect(cfg.volumeMaxGain == 3.0)
 }
+
+@Test func oldConfigWithoutForceDecodes() throws {
+    let json = """
+    {"version":1,"calibrationEnabled":true,"bindings":[],"touchBar":[]}
+    """.data(using: .utf8)!
+    let cfg = try JSONDecoder().decode(AppConfig.self, from: json)
+    #expect(cfg.fourFingerClickForce == 0.5)
+}

@@ -321,3 +321,52 @@ private func tapScript(duration waitTime: Double = 0.04) -> Script {
     for f in s.frames { _ = e.process(f) }
     #expect(!e.needsTicks)
 }
+
+// MARK: - FourFingerClickGate
+
+private func gate(_ threshold: Double = 0.5) -> FourFingerClickGate {
+    FourFingerClickGate(threshold: threshold)
+}
+
+@Test func firesOnThreshold() {
+    var g = gate()
+    g.begin(at: 0)
+    #expect(g.pressure(0.6, stage: 1) == true)
+}
+
+@Test func belowThresholdNoFire() {
+    var g = gate()
+    g.begin(at: 0)
+    #expect(g.pressure(0.3, stage: 1) == false)
+    #expect(g.pressure(0.49, stage: 1) == false)
+    #expect(g.fired == false)
+}
+
+@Test func stage2Fires() {
+    var g = gate()
+    g.begin(at: 0)
+    #expect(g.pressure(0.1, stage: 2) == true)
+}
+
+@Test func firesOnce() {
+    var g = gate()
+    g.begin(at: 0)
+    #expect(g.pressure(0.9, stage: 1) == true)
+    #expect(g.pressure(0.9, stage: 1) == false)
+}
+
+@Test func fallbackNeedsDuration() {
+    var g = gate()
+    g.begin(at: 0)
+    #expect(g.end(at: 0.08) == false)
+    var g2 = gate()
+    g2.begin(at: 0)
+    #expect(g2.end(at: 0.15) == true)
+}
+
+@Test func pressureEventsSeenDisablesFallback() {
+    var g = gate()
+    g.begin(at: 0)
+    _ = g.pressure(0.2, stage: 1)
+    #expect(g.end(at: 0.5) == false)
+}

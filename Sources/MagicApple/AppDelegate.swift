@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             })
         tap.suppressesSecondaryClick = { [weak self] in self?.mt?.suppressesSecondaryClick() ?? false }
         executor.eventTap = tap
+        tap.clickForce = { self.store.config.fourFingerClickForce }
         self.tap = tap
         startPermissionsFlow()
 

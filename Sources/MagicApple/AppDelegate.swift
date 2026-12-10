@@ -94,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             if let tid = target, let d = airPods.deviceList.first(where: { $0.id == tid }),
                let dev = airPods.device(for: tid) {
-                self.touchBar?.setAirPods(cap: d.mode.cap,
+                self.touchBar?.setAirPods(cap: d.mode?.cap ?? "",
                                           symbolName: airPods.symbolName(for: dev),
                                           visible: true)
             } else {
@@ -103,8 +103,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         touchBar?.onAirPodsTap = { [weak self] in
             guard let self, let airPods = self.airPods, let tid = airPods.targetID else { return }
-            if let d = airPods.deviceList.first(where: { $0.id == tid }) {
-                let next = ListeningModeCycle.next(current: d.mode, cycle: d.supported)
+            if let d = airPods.deviceList.first(where: { $0.id == tid }), let cur = d.mode {
+                let next = ListeningModeCycle.next(current: cur, cycle: d.supported)
                 airPods.optimistic(next, on: tid)
             }
             airPods.cycle(on: tid)

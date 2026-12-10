@@ -25,7 +25,7 @@ final class StatusMenu: NSObject {
     var onUninstallHelper: (() -> Void)?
     var airPodsDevices: () -> [AirPodsService.Device] = { [] }
     var airPodsHotkeys: () -> AirPodsHotkeys = { AirPodsHotkeys() }
-    var onAirPodsMode: ((ObjectIdentifier, ListeningMode) -> Void)?
+    var onAirPodsMode: ((String, ListeningMode) -> Void)?
     var onAirPodsShortcuts: (() -> Void)?
 
     override init() {
@@ -151,7 +151,7 @@ extension StatusMenu: NSMenuDelegate {
     // MARK: - AirPods
 
     private struct ModeRef {
-        let device: ObjectIdentifier
+        let device: String
         let mode: ListeningMode
     }
 

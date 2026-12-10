@@ -198,7 +198,7 @@ extension AppDelegate {
             FileHandle.standardOutput.write("airpods selftest: no capable device\n".data(using: .utf8)!)
             return
         }
-        let orig = d.mode
+        let orig = d.mode ?? .off
         logger.notice("airpods selftest: '\(d.name, privacy: .public)' productID=0x\(String(d.productID, radix: 16), privacy: .public) original=\(orig.cap, privacy: .public)")
         FileHandle.standardOutput.write(
             "airpods selftest: '\(d.name)' pid=0x\(String(d.productID, radix: 16)) original=\(orig)\n"

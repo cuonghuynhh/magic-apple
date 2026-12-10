@@ -3,6 +3,7 @@ import IOKit.ps
 import MagicCore
 import PrivateBridge
 import QuartzCore
+import os
 
 /// Per-column glow bookkeeping: the level tracker plus the layer we own.
 private struct GlowCellState {
@@ -96,9 +97,12 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private var dateValueLabel: NSTextField?
     private var batteryCapLabel: NSTextField?
     private var batteryLabel: NSTextField?
+    private let tblog = Logger(subsystem: "dev.magicapple.MagicApple", category: "touchbar")
     private var airPodsCapLabel: NSTextField?
     private var airPodsIcon: NSImageView?
     private var airPodsWidthConstraint: NSLayoutConstraint?
+    /// Last requested state — applied when the item is lazily created.
+    private var airPodsState: (cap: String, symbol: String, visible: Bool)?
     /// Tap on the AirPods item → cycle listening mode.
     var onAirPodsTap: (() -> Void)?
     /// Content width sized to the widest cap label ("CHỐNG ỒN"/"THÍCH ỨNG").
@@ -227,6 +231,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             item.view = col
             return item
         case Self.idAirPods:
+            tblog.notice("making airpods item")
             let item = NSCustomTouchBarItem(identifier: identifier)
             item.view = makeAirPodsView()
             return item
@@ -332,10 +337,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     /// listening mode. Collapses to zero width when no capable device is
     /// connected — the bar keeps its item list, only the width toggles.
     private func makeAirPodsView() -> NSView {
-        let btn = NSButton(title: "", target: self, action: #selector(tapAirPods))
-        btn.isBordered = false
-        btn.setButtonType(.momentaryChange)
-        btn.title = ""
+        let btn = NSView()
         let cap = NSTextField(labelWithString: "")
         cap.font = NSFont.systemFont(ofSize: 9, weight: .semibold)
         cap.textColor = NSColor.white.withAlphaComponent(0.6)
@@ -371,9 +373,32 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         ])
         airPodsCapLabel = cap
         airPodsIcon = icon
+        // A borderless NSButton on top makes the whole item tappable —
+        // NSButton as the item's root view doesn't render subviews on
+        // the Touch Bar, so the container must be a plain NSView.
+        let tap = NSButton(title: "", target: self, action: #selector(tapAirPods))
+        tap.isBordered = false
+        tap.setButtonType(.momentaryChange)
+        tap.translatesAutoresizingMaskIntoConstraints = false
+        btn.addSubview(tap)
+        NSLayoutConstraint.activate([
+            tap.leadingAnchor.constraint(equalTo: btn.leadingAnchor),
+            tap.trailingAnchor.constraint(equalTo: btn.trailingAnchor),
+            tap.topAnchor.constraint(equalTo: btn.topAnchor),
+            tap.bottomAnchor.constraint(equalTo: btn.bottomAnchor),
+        ])
         let w = btn.widthAnchor.constraint(equalToConstant: 0)
         w.isActive = true
         airPodsWidthConstraint = w
+        if let st = airPodsState {
+            cap.stringValue = st.cap
+            if st.visible {
+                let img = NSImage(systemSymbolName: st.symbol, accessibilityDescription: "AirPods")
+                let conf = NSImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+                icon.image = img?.withSymbolConfiguration(conf) ?? img
+            }
+            w.constant = st.visible ? Self.airPodsContentWidth + 22 : 0
+        }
         return btn
     }
 
@@ -382,6 +407,8 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     /// Updates the item. `visible` toggles the zero-width collapse; cap is
     /// the mode label, symbol an SF Symbol name already resolved.
     func setAirPods(cap: String, symbolName: String, visible: Bool) {
+        airPodsState = (cap, symbolName, visible)
+        tblog.notice("setAirPods cap=\(cap, privacy: .public) sym=\(symbolName, privacy: .public) visible=\(visible) item=\(self.airPodsCapLabel != nil)")
         airPodsCapLabel?.stringValue = cap
         if visible {
             let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: "AirPods")

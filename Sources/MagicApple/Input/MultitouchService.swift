@@ -6,7 +6,7 @@ import os
 import PrivateBridge
 
 final class MultitouchService {
-    private struct Dev {
+    private final class Dev {
         let key: String
         let device: UnsafeMutableRawPointer
         var engine: GestureEngine
@@ -15,6 +15,13 @@ final class MultitouchService {
         var badFrameLogged = false
         var touchFrames = 0
         var fpsWindowT = 0.0
+        var pts: [Touch] = []       // reused per frame to avoid per-frame allocation
+
+        init(key: String, device: UnsafeMutableRawPointer, engine: GestureEngine) {
+            self.key = key
+            self.device = device
+            self.engine = engine
+        }
     }
 
     private var devices: [Dev] = []
@@ -175,18 +182,18 @@ final class MultitouchService {
         let now = CACurrentMediaTime()
         os_unfair_lock_lock(lock)
         guard let idx = devices.firstIndex(where: { $0.device == device }) else { os_unfair_lock_unlock(lock); return }
-        var dev = devices[idx]
+        let dev = devices[idx]
         dev.mtOffset = timestamp - now
         dev.lastFrameMediaT = now
 
-        var pts: [Touch] = []
-        pts.reserveCapacity(count)
+        dev.pts.removeAll(keepingCapacity: true)
+        dev.pts.reserveCapacity(count)
         var sane = true
         if let touches {
             for i in 0..<count {
                 let t = touches[i]
                 if t.x < -0.1 || t.x > 1.1 || t.y < -0.1 || t.y > 1.1 { sane = false; break }
-                pts.append(Touch(id: t.id, x: Double(t.x), y: Double(t.y), size: Double(t.size), density: Double(t.density)))
+                dev.pts.append(Touch(id: t.id, x: Double(t.x), y: Double(t.y), size: Double(t.size), density: Double(t.density)))
             }
         }
         if !sane {
@@ -194,13 +201,12 @@ final class MultitouchService {
                 dev.badFrameLogged = true
                 logger.notice("\(dev.key, privacy: .public): dropping frame with out-of-range coordinates")
             }
-            devices[idx] = dev
             os_unfair_lock_unlock(lock)
             return
         }
 
         // frame-rate logging while touching
-        if !pts.isEmpty {
+        if !dev.pts.isEmpty {
             dev.touchFrames += 1
             if dev.fpsWindowT == 0 { dev.fpsWindowT = now; dev.touchFrames = 1 }
             if now - dev.fpsWindowT >= 1 {
@@ -212,8 +218,7 @@ final class MultitouchService {
             dev.fpsWindowT = 0
         }
 
-        let events = dev.engine.process(TouchFrame(timestamp: timestamp, touches: pts))
-        devices[idx] = dev
+        let events = dev.engine.process(TouchFrame(timestamp: timestamp, touches: dev.pts))
         updateTickTimerLocked()
         os_unfair_lock_unlock(lock)
 

@@ -21,6 +21,19 @@ enum VolumeController {
         return Double(v)
     }
 
+    /// One-shot write used by --volume-bench to position/restore the volume.
+    static func setImmediate(_ v: Double) {
+        guard let dev = defaultDevice() else { return }
+        var addr = AudioObjectPropertyAddress(
+            mSelector: virtualMainVolume, mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain)
+        if !AudioObjectHasProperty(dev, &addr) {
+            addr.mSelector = kAudioDevicePropertyVolumeScalar
+        }
+        var f = Float32(v)
+        AudioObjectSetPropertyData(dev, &addr, 0, nil, UInt32(MemoryLayout<Float32>.size), &f)
+    }
+
     private static func defaultDevice() -> AudioDeviceID? {
         var id = AudioDeviceID(0)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)

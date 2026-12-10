@@ -9,7 +9,7 @@ final class ActionExecutor {
     var onCalibrationSignal: ((String, CalibrationSignal) -> Void)?
 
     private var scrubs: [String: (session: TabScrubSession, geometry: DeviceGeometry)] = [:]
-    private var vols: [String: (eng: VolumeHybrid, t: Double)] = [:]
+    private var vols: [String: (drv: VolumeDriver, t: Double)] = [:]
     private var volFrames = 0
     private var volMaxLatency = 0.0
     private let logger = Logger(subsystem: "dev.magicapple.MagicApple", category: "volume")
@@ -30,8 +30,8 @@ final class ActionExecutor {
                 onCalibrationSignal?(deviceKey, .nearMiss(trig, key, at: CACurrentMediaTime()))
             case .continuousBegan(let trig):
                 if actions(for: trig).contains(.volumeSlider) {
-                    if let eng = VolumeHybrid() {
-                        vols[deviceKey] = (eng, eng.currentTarget)
+                    if let drv = VolumeDriver() {
+                        vols[deviceKey] = (drv, drv.currentTarget)
                     }
                     volFrames = 0
                     volMaxLatency = 0
@@ -44,7 +44,7 @@ final class ActionExecutor {
             case .continuousChanged(let trig, let sample):
                 if actions(for: trig).contains(.volumeSlider), var v = vols[deviceKey] {
                     v.t = VolumeMath.apply(current: v.t, deltaYMM: sample.deltaMM.y, heightMM: geometry.heightMM)
-                    v.eng.feed(v.t)
+                    v.drv.feed(v.t)
                     vols[deviceKey] = v
                     if debug {
                         volFrames += 1
@@ -61,10 +61,11 @@ final class ActionExecutor {
                 }
             case .continuousEnded(let trig):
                 if actions(for: trig).contains(.volumeSlider), let v = vols.removeValue(forKey: deviceKey) {
-                    let frames = volFrames, maxLat = volMaxLatency, dbg = debug
-                    v.eng.end(v.t) { [weak eng = v.eng, logger] in
-                        guard dbg, let eng else { return }
-                        logger.notice("vol gesture: frames=\(frames) audioSets=\(eng.audioSets) hudKeys=\(eng.hudKeys) maxSettleMs=\(eng.maxSettleMs * 1000, format: .fixed(precision: 1)) maxLatency=\(maxLat * 1000, format: .fixed(precision: 2))ms")
+                    let frames = volFrames, dbg = debug
+                    v.drv.end(v.t) { [logger] in
+                        guard dbg else { return }
+                        let st = VolumeDriver.lastStats
+                        logger.notice("vol gesture: frames=\(frames) coarse=\(st.coarse) fine=\(st.fine) keysTimedOut=\(st.timeouts) catchUpMs=\(st.catchUpMs, format: .fixed(precision: 0))")
                     }
                 }
                 if actions(for: trig).contains(.tabScrub), let s = scrubs.removeValue(forKey: deviceKey) {

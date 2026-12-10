@@ -202,30 +202,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - volume bench
 
     /// Drives ActionExecutor with synthetic edge-slide events and measures how
-    /// fast the system volume tracks the target T. `--volume-bench` only.
+    /// well the paced media keys track the target T. `--volume-bench` only.
     private func runVolumeBench() {
         guard let executor else { return }
         let trig = Trigger.edgeSlide(edge: .left, fingers: 1)
         let geo = DeviceGeometry(widthMM: 127, heightMM: 77)
         let orig = VolumeController.currentVolume() ?? 0.5
-        let start = min(max(orig, 0.30), 0.50)
-        if abs(start - orig) > 1e-4 { VolumeHybrid.setImmediate(start) }
+        let start = min(max(orig, 0.30), 0.55)
+        if abs(start - orig) > 1e-4 { VolumeController.setImmediate(start) }
         KeySynth.mediaKeysPosted = 0
 
         var readings: [(Double, Double)] = []
-        var target: Double = start
-        var maxErr = 0.0
-        let readingLock = NSLock()
+        var target = start
+        var sampling = true
+        let lock = NSLock()
         DispatchQueue.global(qos: .userInteractive).async {
             while true {
+                lock.lock(); let run = sampling; lock.unlock()
+                if !run { return }
                 if let v = VolumeController.currentVolume() {
-                    let t = CACurrentMediaTime()
-                    readingLock.lock()
-                    readings.append((t, v))
-                    maxErr = max(maxErr, abs(v - target))
-                    readingLock.unlock()
+                    lock.lock(); readings.append((CACurrentMediaTime(), v)); lock.unlock()
                 }
-                usleep(5000)
+                usleep(2000)
             }
         }
 
@@ -233,62 +231,92 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             executor.handle(deviceKey: "bench", geometry: geo, events: events, mtOffset: 0)
         }
 
-        // swipe: `totalMM` in `steps` samples spaced `interval` s
-        func swipe(at t0: Double, totalMM: Double, steps: Int, interval: Double, after: @escaping () -> Void) {
+        /// One leg: `totalMM` over `steps` samples spaced `interval` s.
+        /// Returns metrics via `report`.
+        func leg(at t0: Double, label: String, totalMM: Double, steps: Int,
+                 interval: Double, report: @escaping (String) -> Void, next: @escaping () -> Void) {
+            let dir = totalMM > 0 ? 1.0 : -1.0
             send([.continuousBegan(trig)])
+            let beganAt = CACurrentMediaTime()
+            var tsamples: [(Double, Double)] = [(beganAt, target)]
+            lock.lock(); let mark = readings.count; lock.unlock()
+            var keysBefore = 0, timeoutsBefore = 0
+            keysBefore = KeySynth.mediaKeysPosted
+            timeoutsBefore = VolumeDriver.lastStats.timeouts
             for i in 1...steps {
                 let d = totalMM / Double(steps)
                 DispatchQueue.main.asyncAfter(deadline: .now() + t0 + interval * Double(i)) {
                     target = VolumeMath.apply(current: target, deltaYMM: d, heightMM: geo.heightMM)
+                    tsamples.append((CACurrentMediaTime(), target))
                     send([.continuousChanged(trig, ContinuousSample(deltaMM: [0, d], minX: 0, maxX: 0, timestamp: CACurrentMediaTime()))])
                 }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + t0 + interval * Double(steps)) {
                 send([.continuousEnded(trig)])
-                after()
+                let endAt = CACurrentMediaTime()
+                let finalT = target
+                // wait until V stable within half a fine step of T (max 3 s)
+                var n = 0
+                Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { timer in
+                    n += 1
+                    let now = CACurrentMediaTime()
+                    lock.lock()
+                    let tail = readings.suffix(8)
+                    let settled = tail.count >= 4 && tail.allSatisfy { abs($0.1 - finalT) <= 1.0 / 128 }
+                    lock.unlock()
+                    if settled || n > 150 || now - endAt > 3 {
+                        timer.invalidate()
+                        lock.lock()
+                        let seg = readings[mark...]
+                        var changes = 0, backwards = 0, maxErr = 0.0, lastV = seg.first?.1 ?? start
+                        var lastChangeT = beganAt
+                        for (t, v) in seg where t <= now {
+                            if abs(v - lastV) > 0.005 {
+                                changes += 1
+                                if (v - lastV) * dir < 0 { backwards += 1 }
+                                lastChangeT = t
+                                lastV = v
+                            }
+                            let tAt = tsamples.last(where: { $0.0 <= t })?.1 ?? finalT
+                            maxErr = max(maxErr, abs(v - tAt))
+                        }
+                        lock.unlock()
+                        let dur = min(endAt, lastChangeT) - beganAt
+                        let rate = dur > 0 ? Double(changes) / dur : 0
+                        let catchUp = max(0, lastChangeT - endAt) * 1000
+                        var dump = ""
+                        var pv = start
+                        for (t, v) in seg where t <= now && abs(v - pv) > 0.001 {
+                            dump += String(format: " %.3f@%.0f", v, (t - beganAt) * 1000)
+                            pv = v
+                        }
+                        try? (dump + "\n").write(toFile: "/tmp/vtrace-\(label).txt", atomically: true, encoding: .utf8)
+                        let r = String(format: "%@: updates=%.0f/s maxErr=%.3f catchUp=%.0fms keys=%d timeouts=%d backwards=%d",
+                                       label, rate, maxErr, catchUp,
+                                       KeySynth.mediaKeysPosted - keysBefore,
+                                       VolumeDriver.lastStats.timeouts - timeoutsBefore, backwards)
+                        report(r)
+                        next()
+                    }
+                }
             }
         }
 
-        let mode = "hybrid"
-        logger.notice("volume bench: mode=\(mode) start=\(start, format: .fixed(precision: 3))")
-        // fast: 38.5 mm (0.5 of range) up in 200 ms @8 ms, then back down
-        swipe(at: 1.0, totalMM: 38.5, steps: 25, interval: 0.008) { [self] in
-            let keysFast = KeySynth.mediaKeysPosted
-            let tEnd = CACurrentMediaTime()
-            var settle = -1.0
-            readingLock.lock()
-            for (t, v) in readings where t >= tEnd - 0.01 {
-                if abs(v - target) <= 0.01 { settle = max(0, t - tEnd); break }
-            }
-            readingLock.unlock()
-            Process.launchedProcess(launchPath: "/usr/sbin/screencapture", arguments: ["-x", "/tmp/vol-bench-\(mode)-fast.png"])
-            logger.notice("bench fast-up: endT=\(self.targetStr(target)) keys=\(keysFast)")
-            // settle measured below via loop
-            var n = 0
-            Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { [self] timer in
-                n += 1
-                if settle < 0 {
-                    readingLock.lock()
-                    for (t, v) in readings where t >= tEnd - 0.005 {
-                        if abs(v - target) <= 0.01 { settle = max(0, t - tEnd); break }
-                    }
-                    readingLock.unlock()
-                }
-                if settle >= 0 || n > 50 {
-                    timer.invalidate()
-                    readingLock.lock(); let me = maxErr; readingLock.unlock()
-                    logger.notice("bench fast: settle=\(settle * 1000, format: .fixed(precision: 0))ms maxErr=\(me, format: .fixed(precision: 3)) keys=\(keysFast)")
-                    maxErr = 0
-                    // fast down
-                    swipe(at: 0.3, totalMM: -38.5, steps: 25, interval: 0.008) { [self] in
-                        // slow: 19.25 mm up over 2 s @20 ms, then down over 2 s
-                        swipe(at: 0.5, totalMM: 19.25, steps: 100, interval: 0.02) { [self] in
-                            swipe(at: 0.5, totalMM: -19.25, steps: 100, interval: 0.02) { [self] in
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
-                                    if abs(start - orig) > 1e-4 { VolumeHybrid.setImmediate(orig) }
-                                    logger.notice("volume bench: done, restored to \(orig, format: .fixed(precision: 3)) keys total=\(KeySynth.mediaKeysPosted)")
-                                }
-                            }
+        logger.notice("volume bench: start=\(start, format: .fixed(precision: 3))")
+        // steady: 0.4 of range (30.8 mm) over 1.0 s @8 ms, then back
+        leg(at: 1.0, label: "steady-up", totalMM: 30.8, steps: 125, interval: 0.008,
+            report: { [self] r in logger.notice("bench \(r, privacy: .public)") }) { [self] in
+            leg(at: 0.4, label: "steady-down", totalMM: -30.8, steps: 125, interval: 0.008,
+                report: { [self] r in logger.notice("bench \(r, privacy: .public)") }) { [self] in
+                // fast: 0.4 of range over 150 ms @8 ms, then back
+                leg(at: 0.4, label: "fast-up", totalMM: 30.8, steps: 18, interval: 0.008,
+                    report: { [self] r in logger.notice("bench \(r, privacy: .public)") }) { [self] in
+                    leg(at: 0.4, label: "fast-down", totalMM: -30.8, steps: 18, interval: 0.008,
+                        report: { [self] r in logger.notice("bench \(r, privacy: .public)") }) { [self] in
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+                            if abs(start - orig) > 1e-4 { VolumeController.setImmediate(orig) }
+                            lock.lock(); sampling = false; lock.unlock()
+                            logger.notice("volume bench: done, restored to \(orig, format: .fixed(precision: 3)) keys total=\(KeySynth.mediaKeysPosted)")
                         }
                     }
                 }

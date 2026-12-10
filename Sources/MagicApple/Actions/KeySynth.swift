@@ -102,20 +102,20 @@ extension KeySynth {
     private static let keyTypeSoundUp = 0
     private static let keyTypeSoundDown = 1
 
-    /// One ⇧⌥ media-key press = exactly 1/64 of the volume range and shows
+    /// One media-key press: bare = 1/16 of the range, ⇧⌥ = 1/64. Both show
     /// the genuine macOS volume HUD.
-    static func volumeStep(up: Bool) {
+    static func volumeStep(up: Bool, fine: Bool = true) {
         let keyType = up ? keyTypeSoundUp : keyTypeSoundDown
-        postMediaKey(keyType: keyType, down: true)
-        postMediaKey(keyType: keyType, down: false)
+        postMediaKey(keyType: keyType, down: true, fine: fine)
+        postMediaKey(keyType: keyType, down: false, fine: fine)
     }
 
-    private static func postMediaKey(keyType: Int, down: Bool) {
+    private static func postMediaKey(keyType: Int, down: Bool, fine: Bool) {
         if down { mediaKeysPosted += 1 }
         let state = down ? 0xA : 0xB
         let flagBits = down ? 0xa00 : 0xb00
-        let flags = NSEvent.ModifierFlags(rawValue: UInt(flagBits))
-            .union([.shift, .option])
+        var flags = NSEvent.ModifierFlags(rawValue: UInt(flagBits))
+        if fine { flags.formUnion([.shift, .option]) }
         guard let ns = NSEvent.otherEvent(with: .systemDefined, location: .zero,
                                           modifierFlags: flags, timestamp: 0,
                                           windowNumber: 0, context: nil, subtype: 8,

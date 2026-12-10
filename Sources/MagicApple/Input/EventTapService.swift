@@ -1,0 +1,116 @@
+import AppKit
+import CoreGraphics
+import MagicCore
+import os
+
+final class EventTapService {
+    private let consumeClick: () -> Trigger?
+    private let onClickTrigger: (Trigger) -> Void
+    var suppressesSecondaryClick: (() -> Bool)?
+    var enabled = true
+    private(set) var pointerDelta: (dx: Double, dy: Double) = (0, 0)
+
+    private var tap: CFMachPort?
+    private var runLoopSource: CFRunLoopSource?
+    private var pointerHeld = false
+    private var swallowingLeftUp = false
+    private var swallowingRightUp = false
+    private let logger = Logger(subsystem: "dev.magicapple.MagicApple", category: "eventtap")
+
+    init(consumeClick: @escaping () -> Trigger?, onClickTrigger: @escaping (Trigger) -> Void) {
+        self.consumeClick = consumeClick
+        self.onClickTrigger = onClickTrigger
+    }
+
+    func start() -> Bool {
+        guard tap == nil else { return true }
+        guard AXIsProcessTrusted() else { return false }
+        let mask: CGEventMask =
+            (1 << CGEventType.leftMouseDown.rawValue) | (1 << CGEventType.leftMouseUp.rawValue) |
+            (1 << CGEventType.rightMouseDown.rawValue) | (1 << CGEventType.rightMouseUp.rawValue) |
+            (1 << CGEventType.mouseMoved.rawValue) | (1 << CGEventType.leftMouseDragged.rawValue)
+        let ctx = Unmanaged.passUnretained(self).toOpaque()
+        guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+                                           options: .defaultTap, eventsOfInterest: mask,
+                                           callback: { _, type, event, refcon -> Unmanaged<CGEvent>? in
+            guard let refcon else { return Unmanaged.passRetained(event) }
+            return Unmanaged<EventTapService>.fromOpaque(refcon).takeUnretainedValue()
+                .handle(type: type, event: event)
+        }, userInfo: ctx) else {
+            logger.error("CGEvent tap creation failed")
+            return false
+        }
+        tap = port
+        runLoopSource = CFMachPortCreateRunLoopSource(nil, port, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
+        CGEvent.tapEnable(tap: port, enable: true)
+        return true
+    }
+
+    func stop() {
+        if let s = runLoopSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), s, .commonModes) }
+        runLoopSource = nil
+        if let t = tap { CFMachPortInvalidate(t) }
+        tap = nil
+    }
+
+    func holdPointer() {
+        CGAssociateMouseAndMouseCursorPosition(0)
+        pointerDelta = (0, 0)
+        pointerHeld = true
+    }
+
+    func releasePointer(replay: Bool) {
+        guard pointerHeld else { return }
+        pointerHeld = false
+        CGAssociateMouseAndMouseCursorPosition(1)
+        guard replay, pointerDelta != (0, 0) else {
+            pointerDelta = (0, 0)
+            return
+        }
+        var pos = CGEvent(source: nil)?.location ?? NSEvent.mouseLocation
+        pos.x += pointerDelta.dx
+        pos.y += pointerDelta.dy
+        let bounds = NSScreen.screens.map(\.frame).reduce(NSRect()) { $0.union($1) }
+        pos.x = min(max(pos.x, bounds.minX), bounds.maxX - 1)
+        pos.y = min(max(pos.y, bounds.minY), bounds.maxY - 1)
+        CGWarpMouseCursorPosition(pos)
+        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pos, mouseButton: .left)?
+            .post(tap: .cghidEventTap)
+        pointerDelta = (0, 0)
+    }
+
+    private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let t = tap { CGEvent.tapEnable(tap: t, enable: true) }
+            return Unmanaged.passRetained(event)
+        }
+        guard enabled else { return Unmanaged.passRetained(event) }
+
+        switch type {
+        case .leftMouseDown:
+            if let trig = consumeClick() {
+                swallowingLeftUp = true
+                DispatchQueue.main.async { self.onClickTrigger(trig) }
+                return nil
+            }
+        case .leftMouseUp:
+            if swallowingLeftUp { swallowingLeftUp = false; return nil }
+        case .rightMouseDown:
+            if suppressesSecondaryClick?() == true {
+                swallowingRightUp = true
+                return nil
+            }
+        case .rightMouseUp:
+            if swallowingRightUp { swallowingRightUp = false; return nil }
+        case .mouseMoved, .leftMouseDragged:
+            if pointerHeld {
+                pointerDelta.dx += event.getDoubleValueField(.mouseEventDeltaX)
+                pointerDelta.dy += event.getDoubleValueField(.mouseEventDeltaY)
+            }
+        default:
+            break
+        }
+        return Unmanaged.passRetained(event)
+    }
+}

@@ -14,7 +14,10 @@ Hai điểm khác biệt người dùng đã đồng ý theo đuổi:
 
 ## 2. Mục tiêu (bản 1)
 
-### 2.1 Cử chỉ trackpad (trackpad tích hợp)
+### 2.1 Cử chỉ trackpad (trackpad tích hợp **và** Magic Trackpad rời)
+
+Mọi cử chỉ dưới đây hoạt động trên cả trackpad tích hợp lẫn Magic Trackpad rời (Bluetooth/USB). Xem 2.7 cho các yêu cầu đa thiết bị.
+
 
 | # | Trigger | Action |
 |---|---------|--------|
@@ -27,7 +30,7 @@ Hai điểm khác biệt người dùng đã đồng ý theo đuổi:
 | 7 | 3 ngón kéo ngang | **Lướt tab** (continuous, xem 2.3) |
 
 ### 2.2 Âm lượng kiểu thanh trượt
-- Kích hoạt khi 1 ngón **bắt đầu chạm** trong vùng mép trái (mặc định ~8% bề rộng trackpad) và di chuyển chủ yếu theo chiều dọc.
+- Kích hoạt khi 1 ngón **bắt đầu chạm** trong vùng mép trái (mặc định ~1 cm vật lý tính từ mép trái của trackpad đang dùng) và di chuyển chủ yếu theo chiều dọc.
 - **Tương đối**: âm lượng thay đổi theo quãng ngón tay di chuyển, tính từ mức hiện tại (không nhảy theo vị trí tuyệt đối). Mặc định: đi hết chiều cao trackpad ≈ 100% dải âm lượng (hằng số chỉnh được).
 - Đặt âm lượng trực tiếp qua CoreAudio trên thiết bị output mặc định (virtual main volume), mượt, không theo nấc.
 - Nếu đang mute và người dùng kéo lên → bỏ mute. Kéo về 0 → giữ ở 0 (không tự bật mute).
@@ -38,10 +41,20 @@ Hai điểm khác biệt người dùng đã đồng ý theo đuổi:
 
 ### 2.3 Lướt tab bằng 3 ngón
 - Khi 3 ngón chạm và hướng di chuyển chủ đạo là ngang (khóa hướng sau một ngưỡng nhỏ) → bắt đầu lướt tab.
-- Lúc bắt đầu: nhấn giữ ⌃. Mỗi khi quãng ngang đạt một bước (mặc định ~10% bề rộng trackpad) → gửi Tab (sang phải) hoặc ⇧Tab (sang trái). Khi nhấc tay → nhả ⌃.
+- Người dùng **không** giữ phím nào. Lúc bắt đầu, app tự nhấn giữ ⌃ (sự kiện tổng hợp). Mỗi khi quãng ngang đạt một bước (mặc định ~1 cm **vật lý**, để cảm giác giống nhau trên mọi trackpad) → gửi Tab (sang phải) hoặc ⇧Tab (sang trái). Khi nhấc tay → nhả ⌃.
+- **Giữ ở mép để chạy tiếp:** nếu các ngón đã đến sát mép trái/phải của trackpad và đứng yên ở đó, tab tiếp tục tự chuyển theo hướng đó với nhịp đều (builder chọn nhịp, khoảng vài tab/giây) cho đến khi nhấc tay hoặc kéo ngón vào trong.
 - Nhờ giữ ⌃ suốt gesture: trình duyệt (Safari/Chrome/Arc) đổi tab trực tiếp theo ngón tay; app dạng MRU (VS Code…) hiện danh sách và **chọn khi thả tay**.
 - Đảm bảo ⌃ luôn được nhả kể cả khi tracking bị gián đoạn (mất thiết bị, sleep, app crash-guard), tránh kẹt phím.
 - Phân biệt với 3 Finger Swipe Down (#6) bằng khóa hướng; vuốt **lên** 3 ngón để nguyên cho Mission Control của hệ thống (app bỏ qua).
+
+### 2.7 Đa thiết bị (trackpad tích hợp + Magic Trackpad rời)
+- Theo dõi mọi thiết bị multitouch dạng trackpad; Magic Mouse bỏ qua ở bản 1.
+- Kết nối/ngắt Bluetooth lúc đang chạy (hot-plug), sleep/wake: tự đăng ký lại thiết bị, không cần khởi động lại app.
+- Mỗi thiết bị có máy trạng thái gesture riêng; không ghép ngón tay giữa hai thiết bị (2 ngón trên trackpad này + 1 ngón trên trackpad kia **không** là 3 ngón).
+- Ngưỡng tính theo **đơn vị vật lý (mm)** dựa trên kích thước cảm biến từng thiết bị, không theo tỉ lệ, vì Magic Trackpad lớn hơn trackpad 13" đáng kể.
+- Calibration lưu **riêng theo từng thiết bị** (định danh ổn định của thiết bị, vd. loại thiết bị + serial/ID nếu có).
+- 4 Finger Click: sự kiện click của hệ thống không cho biết đến từ thiết bị nào → gán cho thiết bị đang có đúng 4 ngón chạm tại thời điểm click.
+- Chặn mouseMoved khi kéo âm lượng chỉ cần tác động lên con trỏ chung; vẫn phải đúng khi người dùng đang dùng trackpad kia.
 
 ### 2.4 Touch Bar
 Thay Touch Bar mặc định bằng Touch Bar của app (system-modal), giữ Control Strip của hệ thống ở bên phải. Từ trái sang phải:
@@ -71,7 +84,7 @@ Thay Touch Bar mặc định bằng Touch Bar của app (system-modal), giữ Co
 
 ## 3. Ngoài phạm vi / Chống mục tiêu
 
-**Không làm ở bản 1:** giao diện cài đặt; Magic Mouse (bản ngay sau — dự kiến: chạm giữa chuột + click → middle click; 2 ngón vuốt dọc → âm lượng thanh trượt); cấu hình theo từng app; Magic Trackpad rời (không bắt buộc, nhưng đừng thiết kế chặn nó); tạo cử chỉ bằng cách "làm thử" (người dùng chưa cần); App Store / sandbox; Intel.
+**Không làm ở bản 1:** giao diện cài đặt; Magic Mouse (bản ngay sau — dự kiến: chạm giữa chuột + click → middle click; 2 ngón vuốt dọc → âm lượng thanh trượt); cấu hình theo từng app; tạo cử chỉ bằng cách "làm thử" (người dùng chưa cần); App Store / sandbox; Intel.
 
 **Chống mục tiêu — coi là thất bại dù "chạy được":**
 - RAM nền vượt ~40 MB, hoặc CPU không về ~0% khi không chạm trackpad.
@@ -82,7 +95,7 @@ Thay Touch Bar mặc định bằng Touch Bar của app (system-modal), giữ Co
 ## 4. Ràng buộc
 
 - **Private API bắt buộc:** MultitouchSupport.framework (đọc từng ngón trên trackpad) và DFRFoundation / API system-modal của NSTouchBar (Touch Bar toàn hệ thống). Hệ quả: không lên App Store; có thể hỏng khi macOS cập nhật — cô lập phần gọi private API sau một lớp mỏng để dễ sửa. Tham khảo cách gọi từ các dự án mở MTMR/Pock (Touch Bar) và Jitouch (multitouch), không lấy làm nền.
-- **App không chặn được cử chỉ hệ thống**, chỉ đọc song song. Người dùng phải đổi trong System Settings → Trackpad → More Gestures: *Swipe between full-screen applications* → **"Swipe Left or Right with Four Fingers"** (hiện đang là "ba hoặc bốn ngón", sẽ xung đột với lướt tab). Hiện trạng đã xác minh: Look Up 3 ngón tap = tắt, App Exposé = tắt, Mission Control = vuốt lên 3/4 ngón (giữ nguyên).
+- **App không chặn được cử chỉ hệ thống**, chỉ đọc song song. Người dùng phải đổi trong System Settings → Trackpad → More Gestures: *Swipe between full-screen applications* → **"Swipe Left or Right with Four Fingers"** (hiện đang là "ba hoặc bốn ngón" cho cả trackpad tích hợp lẫn Magic Trackpad rời, sẽ xung đột với lướt tab; cài đặt này áp dụng chung cho cả hai). Hiện trạng đã xác minh: Look Up 3 ngón tap = tắt, App Exposé = tắt, Mission Control = vuốt lên 3/4 ngón (giữ nguyên).
 - **Phải thoát BTT** khi chạy MagicApple (nếu không cả hai cùng bắn action).
 - Quyền **Accessibility** (CGEvent posting + event tap để nuốt click 4 ngón và chặn mouseMoved). Quyền này gắn với chữ ký code: ký ad-hoc thay đổi mỗi lần build sẽ làm mất quyền → cần chữ ký ổn định (vd. chứng chỉ self-signed cục bộ).
 - Swift 6.3, toolchain có sẵn trên máy; không dùng thư viện bên thứ ba. AppKit cho bản 1 (SwiftUI dành cho giao diện cài đặt sau, chỉ nạp khi mở).

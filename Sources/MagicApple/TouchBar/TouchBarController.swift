@@ -106,7 +106,6 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private var started = false
     private var tempValues: [ThermalValueView] = []
     private var tempCells: [NSView] = []
-    private var tempCaps: [NSTextField] = []
     private var tempsView: NSView?
     private var glowCells: [GlowCellState] = []
     private var glowLayer: CAGradientLayer?
@@ -443,13 +442,12 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         row.spacing = 6
         row.wantsLayer = true
         row.layer?.masksToBounds = false
-        row.edgeInsets = NSEdgeInsets(top: 0, left: 24, bottom: 0, right: 24)
+        row.edgeInsets = NSEdgeInsets(top: 0, left: 40, bottom: 0, right: 40)
         for name in ["CPU°C", "GPU°C", "BAT°C"] {
             let cap = NSTextField(labelWithString: name)
             cap.font = NSFont.systemFont(ofSize: 9, weight: .semibold)
             cap.textColor = NSColor.white.withAlphaComponent(0.6)
             cap.alignment = .center
-            tempCaps.append(cap)
             let val = ThermalValueView()
             val.widthAnchor.constraint(equalToConstant: 36).isActive = true
             val.heightAnchor.constraint(equalToConstant: 19).isActive = true
@@ -511,11 +509,9 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
                             .map { Self.p3Color($0) }
                         : [color]
                     tempValues[i].set("\(v)°", color: color, keyframes: kf)
-                    tempCaps[i].textColor = NSColor(cgColor: color)?.withAlphaComponent(0.7)
                 } else {
                     tempValues[i].set("--", color: NSColor.white.withAlphaComponent(0.3).cgColor,
                                       keyframes: [])
-                    tempCaps[i].textColor = NSColor.white.withAlphaComponent(0.6)
                 }
             }
         }
@@ -578,22 +574,29 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         let isBattery = dom == 2
         let (rgb, alpha): (RGB, CGFloat) = {
             switch (isBattery, levels[dom]) {
-            case (false, .attention): return (ThermalPalette.glowWarmP3, 0.75)
-            case (true, .attention): return (ThermalPalette.glowBatteryWarmP3, 0.70)
-            case (_, .alert): return (ThermalPalette.glowHotP3, 0.80)
+            case (false, .attention): return (ThermalPalette.glowWarmP3, 0.85)
+            case (true, .attention): return (ThermalPalette.glowBatteryWarmP3, 0.80)
+            case (_, .alert): return (ThermalPalette.glowHotP3, 0.90)
             default: return (ThermalPalette.glowWarmP3, 0)
             }
         }()
         var width: CGFloat = levels[dom] == .alert
-            ? host.bounds.width + 60
-            : 100 + 50 * CGFloat(glowCells[dom].tracker.spread)
+            ? host.bounds.width + 120
+            : 140 + 60 * CGFloat(glowCells[dom].tracker.spread)
         if active.count >= 2 {
             let xs = active.map { tempCells[$0].frame.midX }
-            width = max(width, (xs.max()! - xs.min()!) + 100)
+            width = max(width, (xs.max()! - xs.min()!) + 140)
         }
-        let frame = CGRect(x: xsum / wsum - width / 2, y: -2 - 28, width: width, height: 56)
-        let color = Self.p3Color(rgb, alpha: alpha)
-        let colors = [color, CGColor(gray: 0, alpha: 0)]
+        // The Touch Bar item clips despite masksToBounds=false — keep the
+        // glow's edges inside the view so the gradient always fades out.
+        var fx = xsum / wsum - width / 2
+        if fx < 0 { fx = 0 }
+        if fx + width > host.bounds.width { fx = host.bounds.width - width }
+        if fx < 0 { fx = 0; width = host.bounds.width }
+        let frame = CGRect(x: fx, y: -36, width: width, height: 72)
+        let colors = [Self.p3Color(rgb, alpha: alpha),
+                      Self.p3Color(rgb, alpha: alpha * 0.55),
+                      CGColor(gray: 0, alpha: 0)]
 
         let layer: CAGradientLayer
         if let l = glowLayer {
@@ -603,6 +606,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             l.type = .radial
             l.startPoint = CGPoint(x: 0.5, y: 0.5)
             l.endPoint = CGPoint(x: 1, y: 1)
+            l.locations = [0, 0.45, 1]
             l.frame = frame
             l.colors = colors
             l.opacity = 1
@@ -638,7 +642,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         if reduce {
             layer.removeAnimation(forKey: "rise")
             layer.removeAnimation(forKey: "settle")
-            layer.position.y = -4
+            layer.position.y = 0
             layer.opacity = 1
             glowAppliedTrend = trend
             return
@@ -661,23 +665,23 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             glowRisePeriod = p
             startRise(layer, period: p)
         case .falling:
-            settle(layer, y: -9, opacity: 0.6, name: CAMediaTimingFunction(name: .easeOut))
+            settle(layer, y: -6, opacity: 0.6, name: CAMediaTimingFunction(name: .easeOut))
         case .stable:
-            settle(layer, y: -4, opacity: 1, name: Self.glowAnim)
+            settle(layer, y: 0, opacity: 1, name: Self.glowAnim)
         }
     }
 
     private func startRise(_ layer: CAGradientLayer, period: Double) {
         let g = CAAnimationGroup()
         let y = CAKeyframeAnimation(keyPath: "position.y")
-        y.values = [-4, 4]
+        y.values = [0, 8]
         let o = CAKeyframeAnimation(keyPath: "opacity")
         o.values = [1, 0.35]
         g.animations = [y, o]
         g.duration = period
         g.repeatCount = .infinity
         g.timingFunction = Self.glowAnim
-        layer.position.y = 4
+        layer.position.y = 8
         layer.opacity = 0.35
         layer.add(g, forKey: "rise")
     }

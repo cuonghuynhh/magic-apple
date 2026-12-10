@@ -74,13 +74,12 @@ public enum ThermalPalette {
     /// (temp, L, C, H) anchors; L/C/H interpolated linearly between
     /// neighbours (no hue wrap needed on this ramp).
     private static let anchors: [(t: Double, L: Double, C: Double, H: Double)] = [
-        (45, 0.80, 0.14, 225),
-        (65, 0.85, 0.12, 195),
-        (73, 0.93, 0.035, 150),
-        (80, 0.89, 0.12, 95),
-        (90, 0.86, 0.18, 80),
-        (95, 0.76, 0.19, 55),
-        (100, 0.68, 0.21, 28),
+        (45, 0.84, 0.10, 225),
+        (65, 0.92, 0.05, 210),
+        (80, 0.97, 0.012, 95),
+        (90, 0.91, 0.16, 92),
+        (95, 0.82, 0.16, 62),
+        (100, 0.73, 0.17, 30),
     ]
 
     /// Chip temperature color in OKLCH terms — clamped at both ends.

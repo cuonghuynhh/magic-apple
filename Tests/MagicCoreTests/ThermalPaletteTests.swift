@@ -22,10 +22,10 @@ private func hex(_ c: RGB) -> String {
     }
 
     @Test func chipAnchorHexes() {
-        expectHex(ThermalPalette.chip(52), "#37D9F8", "chip52")
-        expectHex(ThermalPalette.chip(84), "#FDD15A", "chip84")
-        expectHex(ThermalPalette.chip(94), "#FF9400", "chip94")
-        expectHex(ThermalPalette.chip(101), "#FF5448", "chip101")
+        expectHex(ThermalPalette.chip(45), "#7DD9FC", "chip45")
+        expectHex(ThermalPalette.chip(78), "#F3F4E7", "chip78")
+        expectHex(ThermalPalette.chip(90), "#FFDD4F", "chip90")
+        expectHex(ThermalPalette.chip(101), "#FF7865", "chip101")
     }
 
     @Test func chipClampsAtEnds() {
@@ -50,11 +50,11 @@ private func hex(_ c: RGB) -> String {
         #expect(ThermalPalette.batteryEquivalent(42) == 105)
     }
 
-    /// Every chip color must stay ≥ 6:1 against the black bar.
+    /// Every chip color must stay ≥ 7:1 against the black bar (WCAG AAA).
     @Test func chipContrastAgainstBlack() {
         let black = RGB(r: 0, g: 0, b: 0)
         for t in stride(from: 30.0, through: 110.0, by: 1) {
-            #expect(ThermalPalette.chip(t).contrast(to: black) >= 6,
+            #expect(ThermalPalette.chip(t).contrast(to: black) >= 7,
                     "t=\(t)")
         }
     }
@@ -69,11 +69,14 @@ private func hex(_ c: RGB) -> String {
         }
     }
 
-    /// The vivid ramp's alert colors are still inside the P3 gamut.
-    @Test func p3NotClampedAt94() {
-        let c = ThermalPalette.chipP3(94)
-        #expect(c.r < 1 && c.g < 1 && c.b < 1)
-        #expect(c.r > 0 && c.g > 0 && c.b > 0)
+    /// An OKLCH color outside the sRGB gamut is still representable in P3:
+    /// the sRGB path clamps a channel while the P3 path does not.
+    @Test func p3KeepsOutOfSrgbChroma() {
+        // saturated blue: linear sRGB b ≈ 1.09 clamps to 1; in P3 it fits.
+        let s = ThermalPalette.oklch(0.5, 0.30, 270)
+        let p = ThermalPalette.oklchP3(0.5, 0.30, 270)
+        #expect(s.b == 1)
+        #expect(p.b > 0 && p.b < 1)
     }
 
     @Test func keyframeEndpoints() {

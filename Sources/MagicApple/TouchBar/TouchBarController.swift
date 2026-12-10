@@ -74,7 +74,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         bar.defaultItemIdentifiers = ids
         self.bar = bar
         let env = ProcessInfo.processInfo.environment
-        if env["TB_NOCLOSE"] == nil { PBShowsCloseBoxWhenFrontmost(true) }
+        PBShowsCloseBoxWhenFrontmost(false)
         PBPresentSystemModal(bar, Self.trayIdentifier, Int32(presentPlacement))
         if env["TB_NOPRESENCE"] == nil { PBSetControlStripPresence(Self.trayIdentifier, true) }
     }
@@ -100,7 +100,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         switch identifier {
         case Self.idDateTime:
             let label = NSTextField(labelWithString: "")
-            label.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+            label.font = NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular)
             label.textColor = .white
             dateLabel = label
             updateDate()
@@ -109,7 +109,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             return item
         case Self.idBattery:
             let label = NSTextField(labelWithString: "")
-            label.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+            label.font = NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular)
             label.textColor = .white
             batteryLabel = label
             updateBattery()
@@ -198,9 +198,9 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         let key = app.bundleIdentifier ?? "pid-\(app.processIdentifier)"
         if let cached = iconCache[key] { return cached }
         guard let src = app.icon else { return nil }
-        let img = NSImage(size: NSSize(width: 30, height: 30))
+        let img = NSImage(size: NSSize(width: 24, height: 24))
         img.lockFocus()
-        src.draw(in: NSRect(x: 0, y: 0, width: 30, height: 30),
+        src.draw(in: NSRect(x: 0, y: 0, width: 24, height: 24),
                  from: NSRect(origin: .zero, size: src.size), operation: .sourceOver, fraction: 1)
         img.unlockFocus()
         iconCache[key] = img
@@ -211,15 +211,16 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         guard let scroll = dockHost as? NSScrollView else { return }
         let stack = NSStackView()
         stack.orientation = .horizontal
+        stack.alignment = .centerY
         stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 2, left: 4, bottom: 2, right: 4)
+        stack.edgeInsets = NSEdgeInsets(top: 1, left: 4, bottom: 1, right: 4)
         for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
             let btn = NSButton(image: icon(for: app) ?? NSImage(), target: self, action: #selector(activateApp(_:)))
             btn.isBordered = false
             btn.setButtonType(.momentaryChange)
             btn.tag = Int(app.processIdentifier)
-            btn.widthAnchor.constraint(equalToConstant: 30).isActive = true
-            btn.heightAnchor.constraint(equalToConstant: 30).isActive = true
+            btn.widthAnchor.constraint(equalToConstant: 24).isActive = true
+            btn.heightAnchor.constraint(equalToConstant: 24).isActive = true
 
             let dot = NSView()
             dot.wantsLayer = true

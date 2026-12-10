@@ -23,6 +23,18 @@ if [ -f "$CERT" ]; then
 fi
 run install -o root -g wheel -m 0544 "$SRC" "$DST"
 run install -o root -g wheel -m 0644 "$PLIST_SRC" "$PLIST_DST"
+# cdhash allowlist for the helper's fallback client check
+CDHASH="$(codesign -dvvv "$APP" 2>&1 | sed -n 's/^CDHash=//p' | head -1)"
+if [ -n "$CDHASH" ]; then
+    run install -d -o root -g wheel -m 0755 "/Library/Application Support/MagicApple"
+    if [ $DRY = 1 ]; then
+        echo "+ printf %s '$CDHASH' > '/Library/Application Support/MagicApple/fanhelper-allowed-cdhashes'"
+    else
+        printf '%s\n' "$CDHASH" > "/Library/Application Support/MagicApple/fanhelper-allowed-cdhashes"
+        chown root:wheel "/Library/Application Support/MagicApple/fanhelper-allowed-cdhashes"
+        chmod 0644 "/Library/Application Support/MagicApple/fanhelper-allowed-cdhashes"
+    fi
+fi
 run launchctl bootout system/dev.magicapple.fanhelper 2>/dev/null || true
 run launchctl bootstrap system "$PLIST_DST"
 echo "fan helper installed"

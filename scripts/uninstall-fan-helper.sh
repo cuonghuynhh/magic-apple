@@ -8,4 +8,5 @@ run() { if [ $DRY = 1 ]; then echo "+ $*"; else "$@"; fi; }
 run launchctl bootout system/dev.magicapple.fanhelper 2>/dev/null || true
 run rm -f /Library/PrivilegedHelperTools/dev.magicapple.fanhelper
 run rm -f /Library/LaunchDaemons/dev.magicapple.fanhelper.plist
+run rm -f "/Library/Application Support/MagicApple/fanhelper-allowed-cdhashes"
 echo "fan helper removed"

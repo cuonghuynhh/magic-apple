@@ -1,7 +1,7 @@
 import Foundation
 
 public let fanHelperMachService = "dev.magicapple.fanhelper"
-public let fanHelperVersion = "1"
+public let fanHelperVersion = "2"
 
 /// Designated requirement for a client connecting to the helper: our bundle
 /// id signed by the "MagicApple Local Signing" leaf certificate.

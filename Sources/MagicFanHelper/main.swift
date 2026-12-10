@@ -1,6 +1,7 @@
 import Foundation
 import MagicCore
 import PrivateBridge
+import Security
 import os
 
 private let logger = Logger(subsystem: "dev.magicapple.fanhelper", category: "helper")
@@ -124,7 +125,67 @@ final class FanHelper: NSObject, FanHelperProtocol {
 private let helper = FanHelper()
 
 final class ListenerDelegate: NSObject, NSXPCListenerDelegate {
+    private var requirement: SecRequirement?
+    private let allowlistURL = URL(fileURLWithPath:
+        "/Library/Application Support/MagicApple/fanhelper-allowed-cdhashes")
+
+    override init() {
+        super.init()
+        var req: SecRequirement?
+        SecRequirementCreateWithString(fanClientRequirement as CFString, [], &req)
+        requirement = req
+    }
+
+    private func authorize(_ c: NSXPCConnection) -> Bool {
+        guard let tokenValue = c.value(forKey: "auditToken") as? NSValue else {
+            logger.error("client: no auditToken")
+            return false
+        }
+        var token = audit_token_t()
+        tokenValue.getValue(&token)
+        let tokenData = withUnsafeBytes(of: &token) { Data($0) }
+        var code: SecCode?
+        let attrs = [kSecGuestAttributeAudit: tokenData] as CFDictionary
+        guard SecCodeCopyGuestWithAttributes(nil, attrs, [], &code) == errSecSuccess,
+              let code else {
+            logger.error("client: SecCodeCopyGuestWithAttributes failed")
+            return false
+        }
+        var err: Unmanaged<CFError>?
+        if let requirement,
+           SecCodeCheckValidityWithErrors(code, [], requirement, &err) == errSecSuccess {
+            logger.notice("client accepted (requirement)")
+            return true
+        }
+        logger.error("client requirement check failed: \(String(describing: err?.takeUnretainedValue()), privacy: .public)")
+        // Fallback: identifier + valid signature + cdhash allowlist
+        var staticCode: SecStaticCode?
+        var info: CFDictionary?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess,
+              let staticCode,
+              SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: 0),
+                                            &info) == errSecSuccess,
+              let dict = info as? [String: Any] else {
+            logger.error("client: SecCodeCopySigningInformation failed")
+            return false
+        }
+        let ident = dict[kSecCodeInfoIdentifier as String] as? String ?? ""
+        let status = dict[kSecCodeInfoStatus as String] as? Int ?? 0
+        let valid = status & 1 != 0 // kSecCodeStatusValid
+        let cdhash = (dict[kSecCodeInfoUnique as String] as? Data)
+            .map { $0.map { String(format: "%02x", $0) }.joined() } ?? ""
+        let allowed = ((try? String(contentsOf: allowlistURL, encoding: .utf8)) ?? "")
+            .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        if ident == "dev.magicapple.MagicApple" && valid && allowed.contains(cdhash) {
+            logger.notice("client accepted (cdhash \(cdhash, privacy: .public))")
+            return true
+        }
+        logger.error("client rejected: ident=\(ident, privacy: .public) valid=\(valid) cdhash=\(cdhash, privacy: .public) allowlist=\(allowed.count)")
+        return false
+    }
+
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection c: NSXPCConnection) -> Bool {
+        guard authorize(c) else { return false }
         c.exportedInterface = NSXPCInterface(with: FanHelperProtocol.self)
         c.exportedObject = helper
         c.invalidationHandler = { helper.connectionClosed() }
@@ -154,7 +215,6 @@ sigInt.setEventHandler {
 sigInt.resume()
 
 let listener = NSXPCListener(machServiceName: fanHelperMachService)
-listener.setConnectionCodeSigningRequirement(fanClientRequirement)
 listener.delegate = ListenerDelegate()
 listener.resume()
 logger.notice("ready v\(fanHelperVersion, privacy: .public)")

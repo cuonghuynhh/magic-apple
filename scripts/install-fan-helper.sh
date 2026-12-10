@@ -19,7 +19,8 @@ run() { if [ $DRY = 1 ]; then echo "+ $*"; else "$@"; fi; }
 CERT="$APP/Contents/Resources/magicapple-signing.cer"
 if [ -f "$CERT" ]; then
     run security add-trusted-cert -d -r trustRoot -p codeSign \
-        -k /Library/Keychains/System.keychain "$CERT"
+        -k /Library/Keychains/System.keychain "$CERT" \
+        || echo "WARNING: could not (re)trust signing cert; continuing" >&2
 fi
 run install -o root -g wheel -m 0544 "$SRC" "$DST"
 run install -o root -g wheel -m 0644 "$PLIST_SRC" "$PLIST_DST"

@@ -7,16 +7,25 @@ public enum VolumeKey: Equatable {
     case fineUp, fineDown
 }
 
+public enum VolumeMove: Equatable {
+    /// Big gap: preset the volume to target ∓ 1/16 via CoreAudio, then one
+    /// coarse media key lands on ≈target and draws the HUD there.
+    case jump(preset: Double, up: Bool)
+    case key(VolumeKey)
+}
+
 public enum VolumePacer {
-    /// Next media key to post to move `current` toward `target`, or nil when
-    /// within half a fine step. Coarse keys close big gaps quickly; fine keys
-    /// keep the HUD moving smoothly near the target.
-    public static func nextKey(target: Double, current: Double) -> VolumeKey? {
+    /// Next move to bring `current` toward `target`, or nil within half a
+    /// fine step. |d| > 0.15 jumps (preset + one coarse key); coarse keys
+    /// close medium gaps; fine keys keep the HUD moving smoothly near target.
+    public static func nextMove(target: Double, current: Double) -> VolumeMove? {
         let d = target - current
-        if d >= 1.0 / 16 + 1.0 / 128 { return .coarseUp }
-        if d <= -(1.0 / 16 + 1.0 / 128) { return .coarseDown }
-        if d >= 1.0 / 128 { return .fineUp }
-        if d <= -1.0 / 128 { return .fineDown }
+        if d > 0.15 { return .jump(preset: min(max(target - 1.0 / 16, 0), 1), up: true) }
+        if d < -0.15 { return .jump(preset: min(max(target + 1.0 / 16, 0), 1), up: false) }
+        if d >= 1.0 / 16 + 1.0 / 128 { return .key(.coarseUp) }
+        if d <= -(1.0 / 16 + 1.0 / 128) { return .key(.coarseDown) }
+        if d >= 1.0 / 128 { return .key(.fineUp) }
+        if d <= -1.0 / 128 { return .key(.fineDown) }
         return nil
     }
 }

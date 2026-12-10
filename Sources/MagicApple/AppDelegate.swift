@@ -212,7 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if abs(start - orig) > 1e-4 { VolumeController.setImmediate(start) }
         KeySynth.mediaKeysPosted = 0
 
-        var readings: [(Double, Double)] = []
+        var readings: [(Double, Double, Double)] = []
         var target = start
         var sampling = true
         let lock = NSLock()
@@ -221,7 +221,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lock.lock(); let run = sampling; lock.unlock()
                 if !run { return }
                 if let v = VolumeController.currentVolume() {
-                    lock.lock(); readings.append((CACurrentMediaTime(), v)); lock.unlock()
+                    let t = CACurrentMediaTime()
+                    lock.lock(); readings.append((t, v, VolumeDriver.lastT)); lock.unlock()
                 }
                 usleep(2000)
             }
@@ -238,48 +239,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let dir = totalMM > 0 ? 1.0 : -1.0
             send([.continuousBegan(trig)])
             let beganAt = CACurrentMediaTime()
-            let legStartT = target
-            var tsamples: [(Double, Double)] = [(beganAt, target)]
+            let legStartT = VolumeDriver.lastT
             lock.lock(); let mark = readings.count; lock.unlock()
-            var keysBefore = 0, timeoutsBefore = 0
+            var keysBefore = 0, timeoutsBefore = 0, jumpsBefore = 0
             keysBefore = KeySynth.mediaKeysPosted
-            timeoutsBefore = VolumeDriver.lastStats.timeouts
+            timeoutsBefore = VolumeDriver.totalTimeouts
+            jumpsBefore = VolumeDriver.totalJumps
+            let finishedBefore = VolumeDriver.finishedCount
             for i in 1...steps {
                 let d = totalMM / Double(steps)
                 DispatchQueue.main.asyncAfter(deadline: .now() + t0 + interval * Double(i)) {
                     target = VolumeMath.apply(current: target, deltaYMM: d, heightMM: geo.heightMM)
-                    tsamples.append((CACurrentMediaTime(), target))
                     send([.continuousChanged(trig, ContinuousSample(deltaMM: [0, d], minX: 0, maxX: 0, timestamp: CACurrentMediaTime()))])
                 }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + t0 + interval * Double(steps)) {
                 send([.continuousEnded(trig)])
                 let endAt = CACurrentMediaTime()
-                let finalT = target
-                // wait until V stable within half a fine step of T (max 3 s)
+                // wait until the driver goes idle (max 3 s)
                 var n = 0
                 Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { timer in
                     n += 1
                     let now = CACurrentMediaTime()
-                    lock.lock()
-                    let tail = readings.suffix(8)
-                    let settled = tail.count >= 4 && tail.allSatisfy { abs($0.1 - finalT) <= 1.0 / 128 }
-                    lock.unlock()
+                    let settled = VolumeDriver.finishedCount > finishedBefore
                     if settled || n > 150 || now - endAt > 3 {
                         timer.invalidate()
                         lock.lock()
-                        let seg = readings[mark...]
-                        var changes = 0, backwards = 0, maxErr = 0.0, lastV = seg.first?.1 ?? start
+                        let seg = Array(readings[mark...])
+                        var changes = 0
+                        var backwards = 0
+                        var maxErr = 0.0
+                        var lastV = seg.first?.1 ?? start
                         var lastChangeT = beganAt
-                        for (t, v) in seg where t <= now {
+                        for (t, v, drvT) in seg where t <= now {
                             if abs(v - lastV) > 0.005 {
                                 changes += 1
                                 if (v - lastV) * dir < 0 { backwards += 1 }
                                 lastChangeT = t
                                 lastV = v
                             }
-                            let tAt = tsamples.last(where: { $0.0 <= t })?.1 ?? finalT
-                            maxErr = max(maxErr, abs(v - tAt))
+                            maxErr = max(maxErr, abs(v - drvT))
                         }
                         lock.unlock()
                         let dur = min(endAt, lastChangeT) - beganAt
@@ -287,16 +286,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         let catchUp = max(0, lastChangeT - endAt) * 1000
                         var dump = ""
                         var pv = start
-                        for (t, v) in seg where t <= now && abs(v - pv) > 0.001 {
+                        for (t, v, _) in seg where t <= now && abs(v - pv) > 0.001 {
                             dump += String(format: " %.3f@%.0f", v, (t - beganAt) * 1000)
                             pv = v
                         }
                         try? (dump + "\n").write(toFile: "/tmp/vtrace-\(label).txt", atomically: true, encoding: .utf8)
-                        let r = String(format: "%@: updates=%.0f/s maxErr=%.3f catchUp=%.0fms keys=%d timeouts=%d backwards=%d dT=%.3f dV=%.3f",
+                        let r = String(format: "%@: updates=%.0f/s maxErr=%.3f catchUp=%.0fms keys=%d jumps=%d timeouts=%d backwards=%d dT=%.3f dV=%.3f",
                                        label, rate, maxErr, catchUp,
                                        KeySynth.mediaKeysPosted - keysBefore,
-                                       VolumeDriver.lastStats.timeouts - timeoutsBefore, backwards,
-                                       target - legStartT, lastV - (seg.first?.1 ?? start))
+                                       VolumeDriver.totalJumps - jumpsBefore,
+                                       VolumeDriver.totalTimeouts - timeoutsBefore, backwards,
+                                       VolumeDriver.lastT - legStartT, lastV - (seg.first?.1 ?? start))
                         report(r)
                         next()
                     }

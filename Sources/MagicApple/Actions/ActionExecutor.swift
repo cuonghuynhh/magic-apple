@@ -73,7 +73,7 @@ final class ActionExecutor {
                     v.drv.end(v.t) { [logger] in
                         guard dbg else { return }
                         let st = VolumeDriver.lastStats
-                        logger.notice("vol gesture: frames=\(frames) coarse=\(st.coarse) fine=\(st.fine) keysTimedOut=\(st.timeouts) catchUpMs=\(st.catchUpMs, format: .fixed(precision: 0))")
+                        logger.notice("vol gesture: frames=\(frames) coarse=\(st.coarse) fine=\(st.fine) jumps=\(st.jumps) keysTimedOut=\(st.timeouts) catchUpMs=\(st.catchUpMs, format: .fixed(precision: 0))")
                     }
                 }
                 if actions(for: trig).contains(.tabScrub), let s = scrubs.removeValue(forKey: deviceKey) {

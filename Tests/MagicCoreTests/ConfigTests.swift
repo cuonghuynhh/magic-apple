@@ -33,3 +33,12 @@ import Foundation
     t2.adjust(.tabStepMM, by: 1)
     #expect(t2[.tabStepMM] == 10.5)
 }
+
+@Test func oldConfigWithoutVolumeGainDecodes() throws {
+    let json = """
+    {"version":1,"calibrationEnabled":true,"bindings":[],"touchBar":[]}
+    """.data(using: .utf8)!
+    let cfg = try JSONDecoder().decode(AppConfig.self, from: json)
+    #expect(cfg.volumeGain == 1.25)
+    #expect(cfg.volumeMaxGain == 3.0)
+}

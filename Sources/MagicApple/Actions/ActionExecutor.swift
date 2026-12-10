@@ -9,7 +9,7 @@ final class ActionExecutor {
     var onCalibrationSignal: ((String, CalibrationSignal) -> Void)?
 
     private var scrubs: [String: (session: TabScrubSession, geometry: DeviceGeometry)] = [:]
-    private var vols: [String: (drv: VolumeDriver, t: Double)] = [:]
+    private var vols: [String: (drv: VolumeDriver, t: Double, speedEMA: Double, lastTs: Double)] = [:]
     private var volFrames = 0
     private var volMaxLatency = 0.0
     private let logger = Logger(subsystem: "dev.magicapple.MagicApple", category: "volume")
@@ -31,7 +31,7 @@ final class ActionExecutor {
             case .continuousBegan(let trig):
                 if actions(for: trig).contains(.volumeSlider) {
                     if let drv = VolumeDriver() {
-                        vols[deviceKey] = (drv, drv.currentTarget)
+                        vols[deviceKey] = (drv, drv.currentTarget, 0, 0)
                     }
                     volFrames = 0
                     volMaxLatency = 0
@@ -43,7 +43,15 @@ final class ActionExecutor {
                 }
             case .continuousChanged(let trig, let sample):
                 if actions(for: trig).contains(.volumeSlider), var v = vols[deviceKey] {
-                    v.t = VolumeMath.apply(current: v.t, deltaYMM: sample.deltaMM.y, heightMM: geometry.heightMM)
+                    let rawDt = sample.timestamp - v.lastTs
+                    if v.lastTs > 0, rawDt > 0 {
+                        let inst = abs(sample.deltaMM.y) / max(rawDt, 0.004)
+                        v.speedEMA = v.speedEMA == 0 ? inst : 0.3 * inst + 0.7 * v.speedEMA
+                    }
+                    v.lastTs = sample.timestamp
+                    let cfg = config()
+                    let g = VolumeMath.gain(speedMMPerS: v.speedEMA, base: cfg.volumeGain, max: cfg.volumeMaxGain)
+                    v.t = VolumeMath.apply(current: v.t, deltaYMM: sample.deltaMM.y, heightMM: geometry.heightMM, sensitivity: g)
                     v.drv.feed(v.t)
                     vols[deviceKey] = v
                     if debug {

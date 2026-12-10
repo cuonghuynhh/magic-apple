@@ -238,6 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let dir = totalMM > 0 ? 1.0 : -1.0
             send([.continuousBegan(trig)])
             let beganAt = CACurrentMediaTime()
+            let legStartT = target
             var tsamples: [(Double, Double)] = [(beganAt, target)]
             lock.lock(); let mark = readings.count; lock.unlock()
             var keysBefore = 0, timeoutsBefore = 0
@@ -291,10 +292,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             pv = v
                         }
                         try? (dump + "\n").write(toFile: "/tmp/vtrace-\(label).txt", atomically: true, encoding: .utf8)
-                        let r = String(format: "%@: updates=%.0f/s maxErr=%.3f catchUp=%.0fms keys=%d timeouts=%d backwards=%d",
+                        let r = String(format: "%@: updates=%.0f/s maxErr=%.3f catchUp=%.0fms keys=%d timeouts=%d backwards=%d dT=%.3f dV=%.3f",
                                        label, rate, maxErr, catchUp,
                                        KeySynth.mediaKeysPosted - keysBefore,
-                                       VolumeDriver.lastStats.timeouts - timeoutsBefore, backwards)
+                                       VolumeDriver.lastStats.timeouts - timeoutsBefore, backwards,
+                                       target - legStartT, lastV - (seg.first?.1 ?? start))
                         report(r)
                         next()
                     }
@@ -313,10 +315,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     report: { [self] r in logger.notice("bench \(r, privacy: .public)") }) { [self] in
                     leg(at: 0.4, label: "fast-down", totalMM: -30.8, steps: 18, interval: 0.008,
                         report: { [self] r in logger.notice("bench \(r, privacy: .public)") }) { [self] in
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
-                            if abs(start - orig) > 1e-4 { VolumeController.setImmediate(orig) }
-                            lock.lock(); sampling = false; lock.unlock()
-                            logger.notice("volume bench: done, restored to \(orig, format: .fixed(precision: 3)) keys total=\(KeySynth.mediaKeysPosted)")
+                        leg(at: 0.4, label: "flick", totalMM: 30.8, steps: 12, interval: 0.008,
+                            report: { [self] r in logger.notice("bench \(r, privacy: .public)") }) { [self] in
+                            leg(at: 0.4, label: "slow", totalMM: -30.8, steps: 100, interval: 0.02,
+                                report: { [self] r in logger.notice("bench \(r, privacy: .public)") }) { [self] in
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+                                    if abs(start - orig) > 1e-4 { VolumeController.setImmediate(orig) }
+                                    lock.lock(); sampling = false; lock.unlock()
+                                    logger.notice("volume bench: done, restored to \(orig, format: .fixed(precision: 3)) keys total=\(KeySynth.mediaKeysPosted)")
+                                }
+                            }
                         }
                     }
                 }

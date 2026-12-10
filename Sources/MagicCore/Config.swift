@@ -52,12 +52,29 @@ public struct AppConfig: Codable, Equatable {
     public var bindings: [Binding]
     public var touchBar: [TouchBarWidget]
     public var calibrationEnabled: Bool
+    /// Volume slider gain at low speed; full range ≈ height/base mm of travel.
+    public var volumeGain: Double
+    /// Volume slider gain at ≥150 mm/s (flicks travel further).
+    public var volumeMaxGain: Double
 
-    public init(version: Int, bindings: [Binding], touchBar: [TouchBarWidget], calibrationEnabled: Bool) {
+    public init(version: Int, bindings: [Binding], touchBar: [TouchBarWidget], calibrationEnabled: Bool,
+                volumeGain: Double = 1.25, volumeMaxGain: Double = 3.0) {
         self.version = version
         self.bindings = bindings
         self.touchBar = touchBar
         self.calibrationEnabled = calibrationEnabled
+        self.volumeGain = volumeGain
+        self.volumeMaxGain = volumeMaxGain
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        bindings = try c.decode([Binding].self, forKey: .bindings)
+        touchBar = try c.decode([TouchBarWidget].self, forKey: .touchBar)
+        calibrationEnabled = try c.decode(Bool.self, forKey: .calibrationEnabled)
+        volumeGain = try c.decodeIfPresent(Double.self, forKey: .volumeGain) ?? 1.25
+        volumeMaxGain = try c.decodeIfPresent(Double.self, forKey: .volumeMaxGain) ?? 3.0
     }
 
     public static let `default` = AppConfig(

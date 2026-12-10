@@ -106,6 +106,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private var started = false
     private var tempValues: [ThermalValueView] = []
     private var tempCells: [NSView] = []
+    private var tempCaps: [NSTextField] = []
     private var tempsView: NSView?
     private var glowCells: [GlowCellState] = []
     private var glowLayer: CAGradientLayer?
@@ -448,6 +449,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             cap.font = NSFont.systemFont(ofSize: 9, weight: .semibold)
             cap.textColor = NSColor.white.withAlphaComponent(0.6)
             cap.alignment = .center
+            tempCaps.append(cap)
             let val = ThermalValueView()
             val.widthAnchor.constraint(equalToConstant: 36).isActive = true
             val.heightAnchor.constraint(equalToConstant: 19).isActive = true
@@ -502,16 +504,18 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
                 let old = lastTemps[i]
                 lastTemps[i] = intVal ?? -1
                 if let v = intVal, let t = temps[i] {
-                    let rgb = isBattery ? ThermalPalette.battery(t) : ThermalPalette.chip(t)
-                    let color = NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1).cgColor
+                    let rgb = isBattery ? ThermalPalette.batteryP3(t) : ThermalPalette.chipP3(t)
+                    let color = Self.p3Color(rgb)
                     let kf = old >= 0
-                        ? ThermalPalette.keyframes(from: Double(old), to: t, battery: isBattery)
-                            .map { NSColor(srgbRed: $0.r, green: $0.g, blue: $0.b, alpha: 1).cgColor }
+                        ? ThermalPalette.keyframesP3(from: Double(old), to: t, battery: isBattery)
+                            .map { Self.p3Color($0) }
                         : [color]
                     tempValues[i].set("\(v)°", color: color, keyframes: kf)
+                    tempCaps[i].textColor = NSColor(cgColor: color)?.withAlphaComponent(0.7)
                 } else {
                     tempValues[i].set("--", color: NSColor.white.withAlphaComponent(0.3).cgColor,
                                       keyframes: [])
+                    tempCaps[i].textColor = NSColor.white.withAlphaComponent(0.6)
                 }
             }
         }
@@ -521,6 +525,12 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     // MARK: - heat glow
 
     private static let glowAnim = CAMediaTimingFunction(name: .easeInEaseOut)
+
+    /// CGColor in the Touch Bar's native Display P3 space.
+    private static func p3Color(_ rgb: RGB, alpha: CGFloat = 1) -> CGColor {
+        CGColor(colorSpace: CGColorSpace(name: CGColorSpace.displayP3)!,
+                components: [rgb.r, rgb.g, rgb.b, alpha])!
+    }
 
     private static func sameColors(_ a: [CGColor], _ b: [CGColor]) -> Bool {
         a.count == b.count && zip(a, b).allSatisfy { ($0.components ?? []) == ($1.components ?? []) }
@@ -568,10 +578,10 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         let isBattery = dom == 2
         let (rgb, alpha): (RGB, CGFloat) = {
             switch (isBattery, levels[dom]) {
-            case (false, .attention): return (ThermalPalette.glowWarm, 0.55)
-            case (true, .attention): return (ThermalPalette.glowBatteryWarm, 0.50)
-            case (_, .alert): return (ThermalPalette.glowHot, 0.55)
-            default: return (ThermalPalette.glowWarm, 0)
+            case (false, .attention): return (ThermalPalette.glowWarmP3, 0.75)
+            case (true, .attention): return (ThermalPalette.glowBatteryWarmP3, 0.70)
+            case (_, .alert): return (ThermalPalette.glowHotP3, 0.80)
+            default: return (ThermalPalette.glowWarmP3, 0)
             }
         }()
         var width: CGFloat = levels[dom] == .alert
@@ -581,8 +591,8 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             let xs = active.map { tempCells[$0].frame.midX }
             width = max(width, (xs.max()! - xs.min()!) + 100)
         }
-        let frame = CGRect(x: xsum / wsum - width / 2, y: -4 - 24, width: width, height: 48)
-        let color = NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: alpha).cgColor
+        let frame = CGRect(x: xsum / wsum - width / 2, y: -2 - 28, width: width, height: 56)
+        let color = Self.p3Color(rgb, alpha: alpha)
         let colors = [color, CGColor(gray: 0, alpha: 0)]
 
         let layer: CAGradientLayer

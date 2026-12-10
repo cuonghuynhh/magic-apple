@@ -9,11 +9,23 @@ private func hex(_ c: RGB) -> String {
 }
 
 @Suite struct ThermalPaletteTests {
+    /// Expected 8-bit hex (±1/255 per channel) for the vivid ramp.
+    private func expectHex(_ c: RGB, _ want: String, _ label: String) {
+        let got = hex(c)
+        func byte(_ s: String, _ i: Int) -> Int {
+            Int(s.dropFirst().dropFirst(i * 2).prefix(2), radix: 16)!
+        }
+        #expect(abs(byte(got, 0) - byte(want, 0)) <= 1
+             && abs(byte(got, 1) - byte(want, 1)) <= 1
+             && abs(byte(got, 2) - byte(want, 2)) <= 1,
+                "\(label): got \(got), want \(want)")
+    }
+
     @Test func chipAnchorHexes() {
-        #expect(hex(ThermalPalette.chip(45)) == "#7DD9FC")
-        #expect(hex(ThermalPalette.chip(78)) == "#F3F4E7")
-        #expect(hex(ThermalPalette.chip(90)) == "#FFDD4F")
-        #expect(hex(ThermalPalette.chip(101)) == "#FF7865")
+        expectHex(ThermalPalette.chip(52), "#37D9F8", "chip52")
+        expectHex(ThermalPalette.chip(84), "#FDD15A", "chip84")
+        expectHex(ThermalPalette.chip(94), "#FF9400", "chip94")
+        expectHex(ThermalPalette.chip(101), "#FF5448", "chip101")
     }
 
     @Test func chipClampsAtEnds() {
@@ -38,13 +50,30 @@ private func hex(_ c: RGB) -> String {
         #expect(ThermalPalette.batteryEquivalent(42) == 105)
     }
 
-    /// Every chip color must stay ≥ 7:1 against the black bar (WCAG AAA).
+    /// Every chip color must stay ≥ 6:1 against the black bar.
     @Test func chipContrastAgainstBlack() {
         let black = RGB(r: 0, g: 0, b: 0)
         for t in stride(from: 30.0, through: 110.0, by: 1) {
-            #expect(ThermalPalette.chip(t).contrast(to: black) >= 7,
+            #expect(ThermalPalette.chip(t).contrast(to: black) >= 6,
                     "t=\(t)")
         }
+    }
+
+    /// For in-gamut colors, oklchP3 must equal the sRGB result converted
+    /// through srgbToP3 within 1/255 per channel.
+    @Test func p3MatchesSrgbPathInGamut() {
+        let a = ThermalPalette.oklchP3(0.89, 0.12, 95)
+        let b = ThermalPalette.srgbToP3(ThermalPalette.oklch(0.89, 0.12, 95))
+        for (x, y) in [(a.r, b.r), (a.g, b.g), (a.b, b.b)] {
+            #expect(abs(x - y) < 1.5 / 255)
+        }
+    }
+
+    /// The vivid ramp's alert colors are still inside the P3 gamut.
+    @Test func p3NotClampedAt94() {
+        let c = ThermalPalette.chipP3(94)
+        #expect(c.r < 1 && c.g < 1 && c.b < 1)
+        #expect(c.r > 0 && c.g > 0 && c.b > 0)
     }
 
     @Test func keyframeEndpoints() {

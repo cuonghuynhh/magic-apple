@@ -42,6 +42,17 @@ public final class GestureEngine {
         var x: Double, y: Double           // mm
         var prevX: Double, prevY: Double   // mm
         var maxDisp: Double                // mm
+        var size: Double
+        var density: Double
+    }
+
+    /// Decision data for a swallowed 4-finger click.
+    public struct Click4Info: Equatable {
+        public var settled: Bool
+        public var ageMin: Double       // ms, youngest touch
+        public var lastChange: Double   // ms since last touch down/up
+        public var sizeSum: Double
+        public var densitySum: Double
     }
 
     private enum Axis { case vertical, horizontal }
@@ -75,6 +86,7 @@ public final class GestureEngine {
     private var clicked = false
     private var lastFrame: TouchFrame?
     private var lastTipTapFireT: Double?
+    private var lastTouchChangeAt = 0.0
 
     private var w: Double { geometry.widthMM }
     private var h: Double { geometry.heightMM }
@@ -96,6 +108,19 @@ public final class GestureEngine {
         guard touchCount == 4, enabled.contains(t) else { return nil }
         clicked = true
         return t
+    }
+
+    /// Whether the 4 touches are settled: all down ≥150 ms and no touch
+    /// down/up on this device in the last 150 ms. Plus telemetry for tuning.
+    public func fourFingerClickInfo(at t: Double) -> Click4Info {
+        let ageMin = states.values.map { t - $0.downT }.min() ?? 0
+        let info = Click4Info(
+            settled: touchCount == 4 && ageMin >= 0.150 && t - lastTouchChangeAt >= 0.150,
+            ageMin: ageMin * 1000,
+            lastChange: (t - lastTouchChangeAt) * 1000,
+            sizeSum: states.values.reduce(0) { $0 + $1.size },
+            densitySum: states.values.reduce(0) { $0 + $1.density })
+        return info
     }
 
     public func reset() -> [GestureEvent] {
@@ -128,16 +153,19 @@ public final class GestureEngine {
                 s.x = tx; s.y = ty
                 s.maxDisp = max(s.maxDisp, hypot(tx - s.downX, ty - s.downY))
                 sessionWorstDisp = max(sessionWorstDisp, s.maxDisp)
+                s.size = t.size; s.density = t.density
                 states[t.id] = s
             } else {
                 states[t.id] = TouchState(downT: now, downX: tx, downY: ty,
-                                          x: tx, y: ty, prevX: tx, prevY: ty, maxDisp: 0)
+                                          x: tx, y: ty, prevX: tx, prevY: ty, maxDisp: 0,
+                                          size: t.size, density: t.density)
                 newDownIDs.insert(t.id)
                 downTimes.append(now)
                 if downTimes.count == 1 { firstDownT = now }
             }
         }
         let upIDs = Set(states.keys).subtracting(frame.touches.map(\.id))
+        if !newDownIDs.isEmpty || !upIDs.isEmpty { lastTouchChangeAt = now }
         touchCount = frame.touches.count
         maxCount = max(maxCount, touchCount)
 

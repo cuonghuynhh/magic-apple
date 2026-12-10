@@ -52,7 +52,7 @@ final class ActionExecutor {
                     let cfg = config()
                     let g = VolumeMath.gain(speedMMPerS: v.speedEMA, base: cfg.volumeGain, max: cfg.volumeMaxGain)
                     v.t = VolumeMath.apply(current: v.t, deltaYMM: sample.deltaMM.y, heightMM: geometry.heightMM, sensitivity: g)
-                    v.drv.feed(v.t)
+                    v.drv.feed(v.t, deltaY: sample.deltaMM.y)
                     vols[deviceKey] = v
                     if debug {
                         volFrames += 1
@@ -73,7 +73,7 @@ final class ActionExecutor {
                     v.drv.end(v.t) { [logger] in
                         guard dbg else { return }
                         let st = VolumeDriver.lastStats
-                        logger.notice("vol gesture: frames=\(frames) coarse=\(st.coarse) fine=\(st.fine) jumps=\(st.jumps) keysTimedOut=\(st.timeouts) catchUpMs=\(st.catchUpMs, format: .fixed(precision: 0))")
+                        logger.notice("vol gesture: frames=\(frames) coarse=\(st.coarse) fine=\(st.fine) reversals=\(st.reversals) keysTimedOut=\(st.timeouts) catchUpMs=\(st.catchUpMs, format: .fixed(precision: 0))")
                     }
                 }
                 if actions(for: trig).contains(.tabScrub), let s = scrubs.removeValue(forKey: deviceKey) {

@@ -7,25 +7,52 @@ public enum VolumeKey: Equatable {
     case fineUp, fineDown
 }
 
-public enum VolumeMove: Equatable {
-    /// Big gap: preset the volume to target ∓ 1/16 via CoreAudio, then one
-    /// coarse media key lands on ≈target and draws the HUD there.
-    case jump(preset: Double, up: Bool)
-    case key(VolumeKey)
+public enum VolumePacer {
+    /// Next media key to post to move `current` toward `target`, or nil within
+    /// half a fine step. Coarse keys close big gaps; fine keys keep the HUD
+    /// moving smoothly near the target. Key-only: never write CoreAudio here —
+    /// jump mode oscillated in real use.
+    public static func nextKey(target: Double, current: Double) -> VolumeKey? {
+        let d = target - current
+        if d >= 1.0 / 16 + 1.0 / 128 { return .coarseUp }
+        if d <= -(1.0 / 16 + 1.0 / 128) { return .coarseDown }
+        if d >= 1.0 / 128 { return .fineUp }
+        if d <= -1.0 / 128 { return .fineDown }
+        return nil
+    }
 }
 
-public enum VolumePacer {
-    /// Next move to bring `current` toward `target`, or nil within half a
-    /// fine step. |d| > 0.15 jumps (preset + one coarse key); coarse keys
-    /// close medium gaps; fine keys keep the HUD moving smoothly near target.
-    public static func nextMove(target: Double, current: Double) -> VolumeMove? {
-        let d = target - current
-        if d > 0.15 { return .jump(preset: min(max(target - 1.0 / 16, 0), 1), up: true) }
-        if d < -0.15 { return .jump(preset: min(max(target + 1.0 / 16, 0), 1), up: false) }
-        if d >= 1.0 / 16 + 1.0 / 128 { return .key(.coarseUp) }
-        if d <= -(1.0 / 16 + 1.0 / 128) { return .key(.coarseDown) }
-        if d >= 1.0 / 128 { return .key(.fineUp) }
-        if d <= -1.0 / 128 { return .key(.fineDown) }
-        return nil
+extension VolumeKey {
+    public var isUp: Bool { self == .coarseUp || self == .fineUp }
+}
+
+/// Pacer safety guards: catch-up cap, direction guard, timeout pause.
+public struct VolumeGuards {
+    public static let catchUpCap = 0.400
+    public private(set) var consecutiveTimeouts = 0
+    private var lastFingerDir = 0
+    private var endedAt: Double?
+
+    public init() {}
+
+    public mutating func feed(deltaY: Double) {
+        if deltaY > 0.001 { lastFingerDir = 1 } else if deltaY < -0.001 { lastFingerDir = -1 }
+        consecutiveTimeouts = 0   // pause lasts only until the next sample
+    }
+
+    public mutating func end(at t: Double) { endedAt = t }
+    public mutating func noteLanded() { consecutiveTimeouts = 0 }
+    public mutating func noteTimeout() { consecutiveTimeouts += 1 }
+
+    /// Whether posting `key` is allowed right now. `d` = target − current.
+    public func allowKey(_ key: VolumeKey, d: Double, at t: Double) -> Bool {
+        if let e = endedAt, t - e > Self.catchUpCap { return false }
+        if consecutiveTimeouts >= 3 { return false }
+        // during the gesture never post a key opposite to the finger's
+        // direction — overshoot corrections belong to post-end catch-up
+        if endedAt == nil, lastFingerDir != 0, key.isUp != (lastFingerDir > 0) {
+            return false
+        }
+        return true
     }
 }

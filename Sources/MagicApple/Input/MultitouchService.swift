@@ -100,10 +100,13 @@ final class MultitouchService {
         enumerateDevices()
     }
 
-    func consumeClick() -> Trigger? {
+    func consumeClick() -> (Trigger, GestureEngine.Click4Info?)? {
         os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }
+        let now = CACurrentMediaTime()
         for i in devices.indices {
-            if let t = devices[i].engine.consumeClick() { return t }
+            if let t = devices[i].engine.consumeClick() {
+                return (t, devices[i].engine.fourFingerClickInfo(at: now))
+            }
         }
         return nil
     }
@@ -183,7 +186,7 @@ final class MultitouchService {
             for i in 0..<count {
                 let t = touches[i]
                 if t.x < -0.1 || t.x > 1.1 || t.y < -0.1 || t.y > 1.1 { sane = false; break }
-                pts.append(Touch(id: t.id, x: Double(t.x), y: Double(t.y)))
+                pts.append(Touch(id: t.id, x: Double(t.x), y: Double(t.y), size: Double(t.size), density: Double(t.density)))
             }
         }
         if !sane {

@@ -8,6 +8,8 @@ typedef struct {
     int32_t state;
     float x;
     float y;
+    float size;
+    float density;
 } PBTouch;
 
 typedef void (*PBFrameHandler)(void *device, const PBTouch *touches, int count, double timestamp, void *ctx);

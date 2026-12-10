@@ -53,7 +53,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             })
         tap.suppressesSecondaryClick = { [weak self] in self?.mt?.suppressesSecondaryClick() ?? false }
         executor.eventTap = tap
-        tap.clickForce = { self.store.config.fourFingerClickForce }
         self.tap = tap
         startPermissionsFlow()
 
@@ -245,7 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             var keysBefore = 0, timeoutsBefore = 0, jumpsBefore = 0
             keysBefore = KeySynth.mediaKeysPosted
             timeoutsBefore = VolumeDriver.totalTimeouts
-            jumpsBefore = VolumeDriver.totalJumps
+            jumpsBefore = VolumeDriver.totalReversals
             let finishedBefore = VolumeDriver.finishedCount
             for i in 1...steps {
                 let d = totalMM / Double(steps)
@@ -292,10 +291,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             pv = v
                         }
                         try? (dump + "\n").write(toFile: "/tmp/vtrace-\(label).txt", atomically: true, encoding: .utf8)
-                        let r = String(format: "%@: updates=%.0f/s maxErr=%.3f catchUp=%.0fms keys=%d jumps=%d timeouts=%d backwards=%d dT=%.3f dV=%.3f",
+                        let r = String(format: "%@: updates=%.0f/s maxErr=%.3f catchUp=%.0fms keys=%d reversals=%d timeouts=%d backwards=%d dT=%.3f dV=%.3f",
                                        label, rate, maxErr, catchUp,
                                        KeySynth.mediaKeysPosted - keysBefore,
-                                       VolumeDriver.totalJumps - jumpsBefore,
+                                       VolumeDriver.totalReversals - jumpsBefore,
                                        VolumeDriver.totalTimeouts - timeoutsBefore, backwards,
                                        VolumeDriver.lastT - legStartT, lastV - (seg.first?.1 ?? start))
                         report(r)

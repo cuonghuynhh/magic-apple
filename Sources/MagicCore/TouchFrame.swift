@@ -2,10 +2,14 @@ public struct Touch: Equatable {
     public var id: Int32
     public var x: Double   // normalized 0...1
     public var y: Double   // y = 0 bottom
-    public init(id: Int32, x: Double, y: Double) {
+    public var size: Double      // MT zTotal
+    public var density: Double   // MT density
+    public init(id: Int32, x: Double, y: Double, size: Double = 0, density: Double = 0) {
         self.id = id
         self.x = x
         self.y = y
+        self.size = size
+        self.density = density
     }
 }
 

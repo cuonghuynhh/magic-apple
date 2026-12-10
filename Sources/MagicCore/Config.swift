@@ -56,19 +56,15 @@ public struct AppConfig: Codable, Equatable {
     public var volumeGain: Double
     /// Volume slider gain at ≥150 mm/s (flicks travel further).
     public var volumeMaxGain: Double
-    /// Force threshold (0…1 within a stage) for the 4-finger click to fire.
-    public var fourFingerClickForce: Double
 
     public init(version: Int, bindings: [Binding], touchBar: [TouchBarWidget], calibrationEnabled: Bool,
-                volumeGain: Double = 1.25, volumeMaxGain: Double = 3.0,
-                fourFingerClickForce: Double = 0.5) {
+                volumeGain: Double = 1.25, volumeMaxGain: Double = 3.0) {
         self.version = version
         self.bindings = bindings
         self.touchBar = touchBar
         self.calibrationEnabled = calibrationEnabled
         self.volumeGain = volumeGain
         self.volumeMaxGain = volumeMaxGain
-        self.fourFingerClickForce = fourFingerClickForce
     }
 
     public init(from decoder: Decoder) throws {
@@ -79,7 +75,6 @@ public struct AppConfig: Codable, Equatable {
         calibrationEnabled = try c.decode(Bool.self, forKey: .calibrationEnabled)
         volumeGain = try c.decodeIfPresent(Double.self, forKey: .volumeGain) ?? 1.25
         volumeMaxGain = try c.decodeIfPresent(Double.self, forKey: .volumeMaxGain) ?? 3.0
-        fourFingerClickForce = try c.decodeIfPresent(Double.self, forKey: .fourFingerClickForce) ?? 0.5
     }
 
     public static let `default` = AppConfig(

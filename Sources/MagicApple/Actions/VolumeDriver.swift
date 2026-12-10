@@ -15,10 +15,10 @@ final class VolumeDriver {
     private static let minSpacing = 0.016
     private static let landTimeout = 0.040
 
-    struct Stats { var coarse = 0, fine = 0, jumps = 0, timeouts = 0, catchUpMs = 0.0 }
+    struct Stats { var coarse = 0, fine = 0, reversals = 0, timeouts = 0, catchUpMs = 0.0 }
     static var lastT = 0.0
     static var finishedCount = 0
-    static var totalJumps = 0
+    static var totalReversals = 0
     static var totalTimeouts = 0
     /// Debug hook for --volume-bench: stats of the most recently finished gesture.
     static var lastStats = Stats()
@@ -31,7 +31,6 @@ final class VolumeDriver {
     private var target: Double
     private(set) var currentTarget: Double
     private var inFlight = false
-    private var inFlightJump = false
     private var vAtPost = 0.0
     private var postedAt = 0.0
     private var lastKeyAt = 0.0
@@ -39,6 +38,9 @@ final class VolumeDriver {
     private var gestureActive = true
     private var onIdle: (() -> Void)?
     private var keepAlive: VolumeDriver?
+    private var guards = VolumeGuards()
+    private var lastV = 0.0
+    private var lastVDir = 0
     private var stats = Stats()
 
     init?() {
@@ -63,13 +65,14 @@ final class VolumeDriver {
         Self.lastT = v
     }
 
-    func feed(_ t: Double) {
+    func feed(_ t: Double, deltaY: Double) {
         let now = CACurrentMediaTime()
         q.async {
             self.target = t
             self.currentTarget = t
             Self.lastT = t
             self.lastChangeAt = now
+            self.guards.feed(deltaY: deltaY)
             self.ensureTimer()
         }
     }
@@ -80,6 +83,7 @@ final class VolumeDriver {
         let now = CACurrentMediaTime()
         q.async {
             self.gestureActive = false
+            self.guards.end(at: now)
             self.target = t
             self.currentTarget = t
             Self.lastT = t
@@ -116,60 +120,61 @@ final class VolumeDriver {
         return Double(v)
     }
 
-    private func write(_ v: Double) {
-        var f = Float32(v)
-        var a = addr
-        AudioObjectSetPropertyData(device, &a, 0, nil, UInt32(MemoryLayout<Float32>.size), &f)
-    }
-
     private func tick() {
         let now = CACurrentMediaTime()
         guard let v = read() else { return }
+        let dv = v - lastV
+        if abs(dv) >= 0.005 {
+            let dir = dv > 0 ? 1 : -1
+            if lastVDir != 0 && dir != lastVDir {
+                stats.reversals += 1
+                Self.totalReversals += 1
+            }
+            lastVDir = dir
+            lastV = v
+        }
+        if !gestureActive, now - lastChangeAt > VolumeGuards.catchUpCap {
+            finish()
+            return
+        }
         if inFlight {
-            if inFlightJump ? abs(v - vAtPost) > 0.005 : v != vAtPost {
+            if v != vAtPost {
                 inFlight = false
+                guards.noteLanded()
             } else if now - postedAt > Self.landTimeout {
                 inFlight = false
                 stats.timeouts += 1
                 Self.totalTimeouts += 1
+                guards.noteTimeout()
             } else {
                 return
             }
         }
         if now - lastKeyAt < Self.minSpacing { return }
-        guard let move = VolumePacer.nextMove(target: target, current: v) else {
-            if !gestureActive {
-                stats.catchUpMs = (now - lastChangeAt) * 1000
-                Self.lastStats = stats
-                Self.finishedCount += 1
-                stopTimer()
-                onIdle?()
-                onIdle = nil
-                keepAlive = nil
-            }
+        guard let key = VolumePacer.nextKey(target: target, current: v) else {
+            if !gestureActive { finish() }
             return
         }
-        switch move {
-        case .key(.coarseUp): KeySynth.volumeStep(up: true, fine: false); stats.coarse += 1
-        case .key(.coarseDown): KeySynth.volumeStep(up: false, fine: false); stats.coarse += 1
-        case .key(.fineUp): KeySynth.volumeStep(up: true, fine: true); stats.fine += 1
-        case .key(.fineDown): KeySynth.volumeStep(up: false, fine: true); stats.fine += 1
-        case .jump(let preset, let up):
-            write(preset)
-            KeySynth.volumeStep(up: up, fine: false)
-            stats.jumps += 1
-            Self.totalJumps += 1
-            inFlightJump = true
-            vAtPost = preset
-            inFlight = true
-            postedAt = now
-            lastKeyAt = now
-            return
+        guard guards.allowKey(key, d: target - v, at: now) else { return }
+        switch key {
+        case .coarseUp: KeySynth.volumeStep(up: true, fine: false); stats.coarse += 1
+        case .coarseDown: KeySynth.volumeStep(up: false, fine: false); stats.coarse += 1
+        case .fineUp: KeySynth.volumeStep(up: true, fine: true); stats.fine += 1
+        case .fineDown: KeySynth.volumeStep(up: false, fine: true); stats.fine += 1
         }
-        inFlightJump = false
         inFlight = true
         vAtPost = v
         postedAt = now
         lastKeyAt = now
+    }
+
+    private func finish() {
+        stats.catchUpMs = (CACurrentMediaTime() - lastChangeAt) * 1000
+        Self.lastStats = stats
+        Self.finishedCount += 1
+        stopTimer()
+        onIdle?()
+        onIdle = nil
+        keepAlive = nil
     }
 }

@@ -76,6 +76,8 @@ static void mtCallback(void *device, MTTouch *data, int num, double timestamp, i
         touches[count].state = t->state;
         touches[count].x = t->pos.x;
         touches[count].y = t->pos.y;
+        touches[count].size = t->size;
+        touches[count].density = t->density;
         count++;
     }
     handler(device, touches, count, timestamp, ctx);

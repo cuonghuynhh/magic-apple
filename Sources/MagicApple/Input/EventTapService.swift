@@ -5,7 +5,7 @@ import MagicCore
 import os
 
 final class EventTapService {
-    private let consumeClick: () -> Trigger?
+    private let consumeClick: () -> (Trigger, GestureEngine.Click4Info?)?
     private let onClickTrigger: (Trigger) -> Void
     var suppressesSecondaryClick: (() -> Bool)?
     var enabled = true
@@ -18,13 +18,10 @@ final class EventTapService {
     private var holdSafety: DispatchWorkItem?
     private var swallowingLeftUp = false
     private var swallowingRightUp = false
-    private var pending4: (gate: FourFingerClickGate, trig: Trigger, beganAt: Double, reason: String)?
-    private var loggedNoPressure = false
-    var clickForce: () -> Double = { 0.5 }
     private lazy var debug = UserDefaults(suiteName: "dev.magicapple.MagicApple.prefs")?.bool(forKey: "debugGestures") ?? false
     private let logger = Logger(subsystem: "dev.magicapple.MagicApple", category: "eventtap")
 
-    init(consumeClick: @escaping () -> Trigger?, onClickTrigger: @escaping (Trigger) -> Void) {
+    init(consumeClick: @escaping () -> (Trigger, GestureEngine.Click4Info?)?, onClickTrigger: @escaping (Trigger) -> Void) {
         self.consumeClick = consumeClick
         self.onClickTrigger = onClickTrigger
     }
@@ -35,8 +32,7 @@ final class EventTapService {
         let mask: CGEventMask =
             (1 << CGEventType.leftMouseDown.rawValue) | (1 << CGEventType.leftMouseUp.rawValue) |
             (1 << CGEventType.rightMouseDown.rawValue) | (1 << CGEventType.rightMouseUp.rawValue) |
-            (1 << CGEventType.mouseMoved.rawValue) | (1 << CGEventType.leftMouseDragged.rawValue) |
-            (1 << 34)   // pressure
+            (1 << CGEventType.mouseMoved.rawValue) | (1 << CGEventType.leftMouseDragged.rawValue)
         let ctx = Unmanaged.passUnretained(self).toOpaque()
         guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
                                            options: .defaultTap, eventsOfInterest: mask,
@@ -116,38 +112,17 @@ final class EventTapService {
 
         switch type {
         case .leftMouseDown:
-            if let trig = consumeClick() {
+            if let (trig, info) = consumeClick() {
                 swallowingLeftUp = true
-                if trig == .click(fingers: 4) {
-                    var g = FourFingerClickGate(threshold: clickForce())
-                    g.begin(at: CACurrentMediaTime())
-                    pending4 = (g, trig, CACurrentMediaTime(), "none")
-                    return nil
+                let fire = info?.settled ?? true
+                if let info { reportClick4(info, fired: fire) }
+                if fire {
+                    haptic()
+                    DispatchQueue.main.async { self.onClickTrigger(trig) }
                 }
-                DispatchQueue.main.async { self.onClickTrigger(trig) }
                 return nil
             }
         case .leftMouseUp:
-            if var p = pending4 {
-                swallowingLeftUp = false
-                let fired = p.gate.end(at: CACurrentMediaTime())
-                if fired {
-                    p.reason = "fallback"
-                    if p.gate.pressureEvents == 0, !loggedNoPressure {
-                        loggedNoPressure = true
-                        logger.notice("click4: no pressure events")
-                    }
-                }
-                pending4 = p
-                reportClick4()
-                if fired {
-                    haptic()
-                    let trig = p.trig
-                    DispatchQueue.main.async { self.onClickTrigger(trig) }
-                }
-                pending4 = nil
-                return nil
-            }
             if swallowingLeftUp { swallowingLeftUp = false; return nil }
         case .rightMouseDown:
             if suppressesSecondaryClick?() == true {
@@ -166,19 +141,6 @@ final class EventTapService {
                 }
             }
         default:
-            if type.rawValue == 34, var p = pending4,
-               let ns = NSEvent(cgEvent: event) {
-                if p.gate.pressure(Double(ns.pressure), stage: ns.stage) {
-                    p.reason = ns.stage >= 2 ? "stage" : "pressure"
-                    pending4 = p
-                    reportClick4()
-                    haptic()
-                    let trig = p.trig
-                    DispatchQueue.main.async { self.onClickTrigger(trig) }
-                } else {
-                    pending4 = p
-                }
-            }
             break
         }
         return Unmanaged.passUnretained(event)
@@ -188,9 +150,8 @@ final class EventTapService {
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
     }
 
-    private func reportClick4() {
-        guard debug, let p = pending4 else { return }
-        let g = p.gate
-        logger.notice("click4: pressureEvents=\(g.pressureEvents) maxPressure=\(g.maxPressure, format: .fixed(precision: 2)) maxStage=\(g.maxStage) fired=\(g.fired) reason=\(p.reason) durationMs=\((CACurrentMediaTime() - p.beganAt) * 1000, format: .fixed(precision: 0))")
+    private func reportClick4(_ i: GestureEngine.Click4Info, fired: Bool) {
+        guard debug else { return }
+        logger.notice("click4: fired=\(fired) settled=\(i.settled) ageMinMs=\(i.ageMin, format: .fixed(precision: 0)) lastChangeMs=\(i.lastChange, format: .fixed(precision: 0)) sizeSum=\(i.sizeSum, format: .fixed(precision: 2)) densitySum=\(i.densitySum, format: .fixed(precision: 2))")
     }
 }

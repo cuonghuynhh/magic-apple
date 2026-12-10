@@ -322,51 +322,41 @@ private func tapScript(duration waitTime: Double = 0.04) -> Script {
     #expect(!e.needsTicks)
 }
 
-// MARK: - FourFingerClickGate
+// MARK: - 4-finger click settled gate
 
-private func gate(_ threshold: Double = 0.5) -> FourFingerClickGate {
-    FourFingerClickGate(threshold: threshold)
+private func fourTouches(engine e: GestureEngine, downAt t0: Double, now: Double) {
+    _ = e.process(TouchFrame(timestamp: t0, touches: [
+        Touch(id: 1, x: 0.3, y: 0.5), Touch(id: 2, x: 0.4, y: 0.5),
+        Touch(id: 3, x: 0.5, y: 0.5), Touch(id: 4, x: 0.6, y: 0.5)]))
+    if now > t0 {
+        _ = e.process(TouchFrame(timestamp: now, touches: [
+            Touch(id: 1, x: 0.3, y: 0.5), Touch(id: 2, x: 0.4, y: 0.5),
+            Touch(id: 3, x: 0.5, y: 0.5), Touch(id: 4, x: 0.6, y: 0.5)]))
+    }
 }
 
-@Test func firesOnThreshold() {
-    var g = gate()
-    g.begin(at: 0)
-    #expect(g.pressure(0.6, stage: 1) == true)
+@Test func settledFourFingerClickFires() {
+    let e = GestureEngine(geometry: geo, thresholds: .default,
+                          enabled: [.click(fingers: 4)])
+    fourTouches(engine: e, downAt: 0, now: 0.2)
+    #expect(e.fourFingerClickInfo(at: 0.2).settled == true)
 }
 
-@Test func belowThresholdNoFire() {
-    var g = gate()
-    g.begin(at: 0)
-    #expect(g.pressure(0.3, stage: 1) == false)
-    #expect(g.pressure(0.49, stage: 1) == false)
-    #expect(g.fired == false)
+@Test func recentTouchChangeBlocks() {
+    let e = GestureEngine(geometry: geo, thresholds: .default,
+                          enabled: [.click(fingers: 4)])
+    _ = e.process(TouchFrame(timestamp: 0, touches: [
+        Touch(id: 1, x: 0.3, y: 0.5), Touch(id: 2, x: 0.4, y: 0.5), Touch(id: 3, x: 0.5, y: 0.5)]))
+    // 4th finger lands 50 ms before the click
+    _ = e.process(TouchFrame(timestamp: 0.15, touches: [
+        Touch(id: 1, x: 0.3, y: 0.5), Touch(id: 2, x: 0.4, y: 0.5),
+        Touch(id: 3, x: 0.5, y: 0.5), Touch(id: 4, x: 0.6, y: 0.5)]))
+    #expect(e.fourFingerClickInfo(at: 0.2).settled == false)
 }
 
-@Test func stage2Fires() {
-    var g = gate()
-    g.begin(at: 0)
-    #expect(g.pressure(0.1, stage: 2) == true)
-}
-
-@Test func firesOnce() {
-    var g = gate()
-    g.begin(at: 0)
-    #expect(g.pressure(0.9, stage: 1) == true)
-    #expect(g.pressure(0.9, stage: 1) == false)
-}
-
-@Test func fallbackNeedsDuration() {
-    var g = gate()
-    g.begin(at: 0)
-    #expect(g.end(at: 0.08) == false)
-    var g2 = gate()
-    g2.begin(at: 0)
-    #expect(g2.end(at: 0.15) == true)
-}
-
-@Test func pressureEventsSeenDisablesFallback() {
-    var g = gate()
-    g.begin(at: 0)
-    _ = g.pressure(0.2, stage: 1)
-    #expect(g.end(at: 0.5) == false)
+@Test func youngTouchesBlock() {
+    let e = GestureEngine(geometry: geo, thresholds: .default,
+                          enabled: [.click(fingers: 4)])
+    fourTouches(engine: e, downAt: 0, now: 0.1)
+    #expect(e.fourFingerClickInfo(at: 0.1).settled == false)
 }

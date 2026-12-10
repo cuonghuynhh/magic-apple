@@ -43,10 +43,11 @@ import Foundation
     #expect(cfg.volumeMaxGain == 3.0)
 }
 
-@Test func oldConfigWithoutForceDecodes() throws {
+@Test func oldConfigWithForceDecodes() throws {
+    // configs written by the force-gate build must still decode
     let json = """
-    {"version":1,"calibrationEnabled":true,"bindings":[],"touchBar":[]}
+    {"version":1,"calibrationEnabled":true,"bindings":[],"touchBar":[],"fourFingerClickForce":0.7}
     """.data(using: .utf8)!
     let cfg = try JSONDecoder().decode(AppConfig.self, from: json)
-    #expect(cfg.fourFingerClickForce == 0.5)
+    #expect(cfg.calibrationEnabled == true)
 }

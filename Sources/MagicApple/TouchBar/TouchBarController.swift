@@ -1,0 +1,242 @@
+import AppKit
+import IOKit.ps
+import MagicCore
+import PrivateBridge
+
+final class TouchBarController: NSObject, NSTouchBarDelegate {
+    static let trayIdentifier = "dev.magicapple.MagicApple.tray"
+    private static let idDateTime = NSTouchBarItem.Identifier("dev.magicapple.MagicApple.datetime")
+    private static let idBattery = NSTouchBarItem.Identifier("dev.magicapple.MagicApple.battery")
+    private static let idDock = NSTouchBarItem.Identifier("dev.magicapple.MagicApple.dock")
+    private static let idTray = NSTouchBarItem.Identifier(trayIdentifier)
+
+    private let widgets: [TouchBarWidget]
+    private var bar: NSTouchBar?
+    private var trayItem: NSCustomTouchBarItem?
+    private var dateLabel: NSTextField?
+    private var batteryLabel: NSTextField?
+    private var dockHost: NSView?
+    private var minuteTimer: Timer?
+    private var batterySource: CFRunLoopSource?
+    private var iconCache: [String: NSImage] = [:]
+    private var observers: [NSObjectProtocol] = []
+    private var dateFormat = "EEE dd/MM h:mm a"
+    private lazy var formatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        return f
+    }()
+
+    init(widgets: [TouchBarWidget]) {
+        self.widgets = widgets
+        super.init()
+    }
+
+    var available: Bool { PBTouchBarAvailable() }
+
+    func present() {
+        guard PBTouchBarAvailable() else { return }
+        if let spec = widgets.compactMap({ w -> String? in
+            if case .dateTime(let f) = w { return f }
+            return nil
+        }).first { dateFormat = spec }
+
+        if trayItem == nil {
+            let btn = NSButton(image: NSImage(systemSymbolName: "hand.tap",
+                                              accessibilityDescription: "MagicApple") ?? NSImage(),
+                               target: self, action: #selector(representFromTray))
+            btn.bezelStyle = .regularSquare
+            btn.isBordered = false
+            let item = NSCustomTouchBarItem(identifier: Self.idTray)
+            item.view = btn
+            trayItem = item
+            PBAddSystemTrayItem(item)
+        }
+
+        let bar = NSTouchBar()
+        bar.delegate = self
+        var ids: [NSTouchBarItem.Identifier] = []
+        for w in widgets {
+            switch w {
+            case .dateTime: ids.append(Self.idDateTime)
+            case .batteryRemaining: ids.append(Self.idBattery)
+            case .dock: ids.append(Self.idDock)
+            }
+        }
+        bar.defaultItemIdentifiers = ids
+        self.bar = bar
+        PBShowsCloseBoxWhenFrontmost(true)
+        PBPresentSystemModal(bar, Self.trayIdentifier)
+        PBSetControlStripPresence(Self.trayIdentifier, true)
+        startDateTimer()
+        startBatterySource()
+        watchWorkspace()
+    }
+
+    @objc private func representFromTray() {
+        present()
+    }
+
+    func refreshAfterWake() {
+        updateDate()
+        updateBattery()
+        updateDock()
+    }
+
+    // MARK: - NSTouchBarDelegate
+
+    func touchBar(_ touchBar: NSTouchBar, makeItemForIdentifier identifier: NSTouchBarItem.Identifier) -> NSTouchBarItem? {
+        switch identifier {
+        case Self.idDateTime:
+            let label = NSTextField(labelWithString: "")
+            label.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+            label.textColor = .white
+            dateLabel = label
+            updateDate()
+            let item = NSCustomTouchBarItem(identifier: identifier)
+            item.view = label
+            return item
+        case Self.idBattery:
+            let label = NSTextField(labelWithString: "")
+            label.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+            label.textColor = .white
+            batteryLabel = label
+            updateBattery()
+            let item = NSCustomTouchBarItem(identifier: identifier)
+            item.view = label
+            return item
+        case Self.idDock:
+            let scroll = NSScrollView()
+            scroll.drawsBackground = false
+            scroll.horizontalScrollElasticity = .allowed
+            let item = NSCustomTouchBarItem(identifier: identifier)
+            item.view = scroll
+            dockHost = scroll
+            updateDock()
+            return item
+        default:
+            return nil
+        }
+    }
+
+    // MARK: - date/time
+
+    private func startDateTimer() {
+        updateDate()
+        let now = Date()
+        let nextMinute = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970 / 60) * 60 + 60)
+        let timer = Timer(fire: nextMinute, interval: 60, repeats: true) { [weak self] _ in self?.updateDate() }
+        timer.tolerance = 1
+        RunLoop.main.add(timer, forMode: .common)
+        minuteTimer = timer
+        observers.append(NotificationCenter.default.addObserver(
+            forName: NSNotification.Name.NSSystemClockDidChange, object: nil, queue: .main) { [weak self] _ in
+                self?.updateDate()
+            })
+    }
+
+    private func updateDate() {
+        formatter.dateFormat = dateFormat
+        dateLabel?.stringValue = formatter.string(from: Date())
+        dateLabel?.sizeToFit()
+    }
+
+    // MARK: - battery
+
+    private func startBatterySource() {
+        let ctx = Unmanaged.passUnretained(self).toOpaque()
+        batterySource = IOPSNotificationCreateRunLoopSource({ ctx in
+            guard let ctx else { return }
+            Unmanaged<TouchBarController>.fromOpaque(ctx).takeUnretainedValue().updateBattery()
+        }, ctx)?.takeRetainedValue()
+        if let s = batterySource {
+            CFRunLoopAddSource(CFRunLoopGetMain(), s, .defaultMode)
+        }
+    }
+
+    private func updateBattery() {
+        let secs = IOPSGetTimeRemainingEstimate()
+        let text: String
+        switch secs {
+        case kIOPSTimeRemainingUnlimited: text = "∞"
+        case kIOPSTimeRemainingUnknown: text = "…"
+        default:
+            let total = Int(secs)
+            text = String(format: "%d:%02d", total / 3600, (total % 3600) / 60)
+        }
+        batteryLabel?.stringValue = text
+        batteryLabel?.sizeToFit()
+    }
+
+    // MARK: - dock
+
+    private func watchWorkspace() {
+        let nc = NSWorkspace.shared.notificationCenter
+        observers.append(nc.addObserver(forName: NSWorkspace.didLaunchApplicationNotification,
+                                        object: nil, queue: .main) { [weak self] _ in self?.updateDock() })
+        observers.append(nc.addObserver(forName: NSWorkspace.didTerminateApplicationNotification,
+                                        object: nil, queue: .main) { [weak self] note in
+            if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
+                self?.iconCache.removeValue(forKey: app.bundleIdentifier ?? "pid-\(app.processIdentifier)")
+            }
+            self?.updateDock()
+        })
+    }
+
+    private func icon(for app: NSRunningApplication) -> NSImage? {
+        let key = app.bundleIdentifier ?? "pid-\(app.processIdentifier)"
+        if let cached = iconCache[key] { return cached }
+        guard let src = app.icon else { return nil }
+        let img = NSImage(size: NSSize(width: 30, height: 30))
+        img.lockFocus()
+        src.draw(in: NSRect(x: 0, y: 0, width: 30, height: 30),
+                 from: NSRect(origin: .zero, size: src.size), operation: .sourceOver, fraction: 1)
+        img.unlockFocus()
+        iconCache[key] = img
+        return img
+    }
+
+    private func updateDock() {
+        guard let scroll = dockHost as? NSScrollView else { return }
+        let stack = NSStackView()
+        stack.orientation = .horizontal
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 2, left: 4, bottom: 2, right: 4)
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+            let btn = NSButton(image: icon(for: app) ?? NSImage(), target: self, action: #selector(activateApp(_:)))
+            btn.isBordered = false
+            btn.setButtonType(.momentaryChange)
+            btn.tag = Int(app.processIdentifier)
+            btn.widthAnchor.constraint(equalToConstant: 30).isActive = true
+            btn.heightAnchor.constraint(equalToConstant: 30).isActive = true
+
+            let dot = NSView()
+            dot.wantsLayer = true
+            dot.layer?.backgroundColor = NSColor.white.cgColor
+            dot.layer?.cornerRadius = 1.5
+            dot.widthAnchor.constraint(equalToConstant: 3).isActive = true
+            dot.heightAnchor.constraint(equalToConstant: 3).isActive = true
+
+            let col = NSStackView(views: [btn, dot])
+            col.orientation = .vertical
+            col.spacing = 1
+            col.alignment = .centerX
+            stack.addArrangedSubview(col)
+        }
+        let doc = NSView()
+        doc.addSubview(stack)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: doc.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: doc.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
+        ])
+        scroll.documentView = doc
+    }
+
+    @objc private func activateApp(_ sender: NSButton) {
+        let pid = pid_t(sender.tag)
+        NSRunningApplication(processIdentifier: pid)?.activate()
+    }
+}

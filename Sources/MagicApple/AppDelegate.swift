@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let volume = VolumeController()
     private let hud = VolumeHUD()
     private var calibrators: [String: Calibrator] = [:]
+    private var touchBar: TouchBarController?
     private var config = AppConfig.default
     private var thresholds = Thresholds.default
     private lazy var debug = UserDefaults(suiteName: "dev.magicapple.MagicApple")?.bool(forKey: "debugGestures") ?? false
@@ -55,10 +56,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             logger.warning("Event tap not started — Accessibility permission required")
         }
 
+        let tb = TouchBarController(widgets: config.touchBar)
+        if tb.available {
+            tb.present()
+            self.touchBar = tb
+        } else {
+            logger.notice("Touch Bar unavailable on this machine")
+        }
+
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
                 self?.executor?.cancelAll()
                 KeySynth.releaseAllHeld()
+            }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.touchBar?.refreshAfterWake()
             }
     }
 

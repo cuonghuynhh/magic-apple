@@ -58,10 +58,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let tb = TouchBarController(widgets: config.touchBar)
         if tb.available {
-            if let pl = ProcessInfo.processInfo.environment["TOUCHBAR_PLACEMENT"],
-               let v = Int32(pl) {
-                tb.presentPlacement = Int(v)
-            }
             tb.present()
             touchBar = tb
             if debug { logger.notice("DFR symbols resolved: \(PBDFRSymbolsResolved())") }

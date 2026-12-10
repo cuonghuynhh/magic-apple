@@ -47,15 +47,6 @@ Mọi cử chỉ dưới đây hoạt động trên cả trackpad tích hợp l�
 - Đảm bảo ⌃ luôn được nhả kể cả khi tracking bị gián đoạn (mất thiết bị, sleep, app crash-guard), tránh kẹt phím.
 - Phân biệt với 3 Finger Swipe Down (#6) bằng khóa hướng; vuốt **lên** 3 ngón để nguyên cho Mission Control của hệ thống (app bỏ qua).
 
-### 2.7 Đa thiết bị (trackpad tích hợp + Magic Trackpad rời)
-- Theo dõi mọi thiết bị multitouch dạng trackpad; Magic Mouse bỏ qua ở bản 1.
-- Kết nối/ngắt Bluetooth lúc đang chạy (hot-plug), sleep/wake: tự đăng ký lại thiết bị, không cần khởi động lại app.
-- Mỗi thiết bị có máy trạng thái gesture riêng; không ghép ngón tay giữa hai thiết bị (2 ngón trên trackpad này + 1 ngón trên trackpad kia **không** là 3 ngón).
-- Ngưỡng tính theo **đơn vị vật lý (mm)** dựa trên kích thước cảm biến từng thiết bị, không theo tỉ lệ, vì Magic Trackpad lớn hơn trackpad 13" đáng kể.
-- Calibration lưu **riêng theo từng thiết bị** (định danh ổn định của thiết bị, vd. loại thiết bị + serial/ID nếu có).
-- 4 Finger Click: sự kiện click của hệ thống không cho biết đến từ thiết bị nào → gán cho thiết bị đang có đúng 4 ngón chạm tại thời điểm click.
-- Chặn mouseMoved khi kéo âm lượng chỉ cần tác động lên con trỏ chung; vẫn phải đúng khi người dùng đang dùng trackpad kia.
-
 ### 2.4 Touch Bar
 Thay Touch Bar mặc định bằng Touch Bar của app (system-modal), giữ Control Strip của hệ thống ở bên phải. Từ trái sang phải:
 1. Nút ✕ (close box của hệ thống) — đóng Touch Bar app, trả lại Touch Bar hệ thống.
@@ -81,6 +72,15 @@ Thay Touch Bar mặc định bằng Touch Bar của app (system-modal), giữ Co
 - Menu: Bật/tắt toàn bộ cử chỉ · Hiện Touch Bar · Tự hiệu chỉnh (bật/tắt) · Reset calibration · Mở khi đăng nhập (SMAppService) · Thoát.
 - Lần đầu chạy: hướng dẫn cấp quyền Accessibility; chỉ ra các cài đặt hệ thống cần đổi (mục 4).
 - Tự đăng ký lại thiết bị multitouch sau wake / khi danh sách thiết bị thay đổi.
+
+### 2.7 Đa thiết bị (trackpad tích hợp + Magic Trackpad rời)
+- Theo dõi mọi thiết bị multitouch dạng trackpad; Magic Mouse bỏ qua ở bản 1.
+- Kết nối/ngắt Bluetooth lúc đang chạy (hot-plug), sleep/wake: tự đăng ký lại thiết bị, không cần khởi động lại app.
+- Mỗi thiết bị có máy trạng thái gesture riêng; không ghép ngón tay giữa hai thiết bị (2 ngón trên trackpad này + 1 ngón trên trackpad kia **không** là 3 ngón).
+- Ngưỡng tính theo **đơn vị vật lý (mm)** dựa trên kích thước cảm biến từng thiết bị, không theo tỉ lệ, vì Magic Trackpad lớn hơn trackpad 13" đáng kể.
+- Calibration lưu **riêng theo từng thiết bị** (định danh ổn định của thiết bị, vd. loại thiết bị + serial/ID nếu có).
+- 4 Finger Click: sự kiện click của hệ thống không cho biết đến từ thiết bị nào → gán cho thiết bị đang có đúng 4 ngón chạm tại thời điểm click.
+- Chặn mouseMoved khi kéo âm lượng chỉ cần tác động lên con trỏ chung; vẫn phải đúng khi người dùng đang dùng trackpad kia.
 
 ## 3. Ngoài phạm vi / Chống mục tiêu
 

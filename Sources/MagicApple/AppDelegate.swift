@@ -198,15 +198,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             logger.warning("missing bundled script \(name, privacy: .public)")
             return
         }
-        let src = "do shell script \"sh '\''\(path)'\''\" with administrator privileges"
-        if let script = NSAppleScript(source: src) {
-            var err: NSDictionary?
-            script.executeAndReturnError(&err)
-            if let err {
-                logger.warning("helper script \(name, privacy: .public): \(err, privacy: .public)")
-            } else {
-                fan.connect()
+        let src = "do shell script \"sh '\(path)'\" with administrator privileges"
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        p.arguments = ["-e", src]
+        let errPipe = Pipe()
+        p.standardError = errPipe
+        p.standardOutput = Pipe()
+        p.terminationHandler = { [weak self] proc in
+            let data = errPipe.fileHandleForReading.readDataToEndOfFile()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if proc.terminationStatus != 0 {
+                    let msg = String(decoding: data, as: UTF8.self)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    self.logger.warning("helper script \(name, privacy: .public): \(msg, privacy: .public)")
+                } else {
+                    self.fan.connect()
+                }
             }
+        }
+        do {
+            try p.run()
+        } catch {
+            logger.warning("helper script \(name, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
     }
 

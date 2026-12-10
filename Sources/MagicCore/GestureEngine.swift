@@ -206,7 +206,7 @@ public final class GestureEngine {
 
         // ups
         for id in upIDs {
-            guard let s = states[id] else { continue }
+            guard states[id] != nil else { continue }
             if edgeMode == .pending && id == edgeTouchID {
                 resolveEdge(&events, claimed: false)
             } else if edgeMode == .claimed && id == edgeTouchID {

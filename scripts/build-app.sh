@@ -27,6 +27,7 @@ cp "$ROOT/scripts/uninstall-fan-helper.sh" "$APP/Contents/Resources/fan-uninstal
 IDENTITY="MagicApple Local Signing"
 HELPER="$APP/Contents/Library/LaunchServices/dev.magicapple.fanhelper"
 if security find-identity -v -p codesigning | grep -q "$IDENTITY"; then
+    security find-certificate -c "$IDENTITY" -p > "$APP/Contents/Resources/magicapple-signing.cer"
     codesign --force --options runtime --sign "$IDENTITY" \
         --identifier dev.magicapple.fanhelper "$HELPER"
     codesign --force --options runtime --sign "$IDENTITY" "$APP"

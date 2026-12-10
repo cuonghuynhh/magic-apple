@@ -13,6 +13,7 @@ final class FanService {
     var debugEnabled = false
 
     private var conn: NSXPCConnection?
+    private var retryTimer: DispatchSourceTimer?
     private var controller = FanController(mode: .apple,
                                            limits: FanLimits(minRPM: 1200, maxRPM: 7200))
     private var limitsKnown = false
@@ -32,20 +33,62 @@ final class FanService {
 
     var statusLine: String { lastStatus }
 
-    func start() {
-        let c = NSXPCConnection(machServiceName: fanHelperMachService)
-        c.remoteObjectInterface = NSXPCInterface(with: FanHelperProtocol.self)
-        c.invalidationHandler = { [weak self] in
-            self?.q.async { self?.reachable = false; self?.updateTimer() }
-        }
-        c.resume()
-        conn = c
-        remote()?.version { [weak self] v in
-            self?.q.async {
-                self?.reachable = true
-                self?.helperVersion = v
-                self?.updateTimer()
+    func start() { connect() }
+
+    /// Connects (or reconnects) to the helper. Safe to call repeatedly —
+    /// each attempt creates a fresh NSXPCConnection.
+    func connect() {
+        q.async { [self] in
+            conn?.invalidate()
+            let c = NSXPCConnection(machServiceName: fanHelperMachService)
+            c.remoteObjectInterface = NSXPCInterface(with: FanHelperProtocol.self)
+            c.invalidationHandler = { [weak self] in
+                self?.q.async {
+                    if self?.reachable == true {
+                        self?.logger.notice("fan helper: unreachable (invalidated)")
+                    }
+                    self?.reachable = false
+                    self?.updateTimer()
+                }
             }
+            c.interruptionHandler = { [weak self] in
+                self?.q.async {
+                    if self?.reachable == true {
+                        self?.logger.notice("fan helper: unreachable (interrupted)")
+                    }
+                    self?.reachable = false
+                    self?.updateTimer()
+                }
+            }
+            c.resume()
+            conn = c
+            remote()?.version { [weak self] v in
+                self?.q.async {
+                    guard let self else { return }
+                    if !self.reachable {
+                        self.logger.notice("fan helper: connected v\(v, privacy: .public)")
+                    }
+                    self.reachable = true
+                    self.helperVersion = v
+                    self.updateTimer()
+                }
+            }
+            updateRetry()
+        }
+    }
+
+    private func updateRetry() {
+        let want = mode != .apple && !reachable
+        if want, retryTimer == nil {
+            logger.notice("fan helper: retrying every 5s")
+            let t = DispatchSource.makeTimerSource(queue: q)
+            t.schedule(deadline: .now() + 5, repeating: 5)
+            t.setEventHandler { [weak self] in self?.connect() }
+            retryTimer = t
+            t.resume()
+        } else if !want, let t = retryTimer {
+            retryTimer = nil
+            t.cancel()
         }
     }
 
@@ -56,6 +99,7 @@ final class FanService {
     }
 
     func updateTimer() {
+        updateRetry()
         let want = mode != .apple && reachable
         if want, timer == nil {
             controller.mode = mode

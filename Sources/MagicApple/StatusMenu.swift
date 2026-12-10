@@ -17,6 +17,7 @@ final class StatusMenu: NSObject {
     var fanStatus: () -> String = { "" }
     var fanMode: () -> FanMode = { .apple }
     var helperInstalled: () -> Bool = { false }
+    var helperReachable: () -> Bool = { false }
     var helperVersionText: () -> String = { "" }
     var helperMismatch: () -> Bool = { false }
     var onSetFanMode: ((FanMode) -> Void)?
@@ -106,6 +107,9 @@ extension StatusMenu: NSMenuDelegate {
         m.addItem(.separator())
         if !helperInstalled() {
             m.addItem(item("Cài helper điều khiển quạt…", action: #selector(installHelper)))
+        } else if !helperReachable() {
+            m.addItem(item("Sửa helper quạt (tin cậy chứng chỉ)…", action: #selector(installHelper)))
+            m.addItem(item("Gỡ helper quạt", action: #selector(uninstallHelper)))
         } else {
             let v = helperVersionText()
             let label = helperMismatch()

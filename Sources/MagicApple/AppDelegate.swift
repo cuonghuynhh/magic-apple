@@ -180,6 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.fanStatus = { [weak self] in self?.fan.statusLine ?? "Quạt: —" }
         menu.fanMode = { [weak self] in self?.store.config.fanMode ?? .apple }
         menu.helperInstalled = { [weak self] in self?.fan.helperInstalled ?? false }
+        menu.helperReachable = { [weak self] in self?.fan.reachable ?? false }
         menu.helperVersionText = { [weak self] in self?.fan.helperVersion ?? "" }
         menu.helperMismatch = { [weak self] in
             (self?.fan.helperVersion).map { $0 != fanHelperVersion } ?? false }
@@ -203,6 +204,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             script.executeAndReturnError(&err)
             if let err {
                 logger.warning("helper script \(name, privacy: .public): \(err, privacy: .public)")
+            } else {
+                fan.connect()
             }
         }
     }

@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         if CommandLine.arguments.contains("--show-volume-hud") {
             hud.show(level: 0.5)
+            hud.dumpPNG(URL(fileURLWithPath: "/tmp/hud.png"))
             hud.scheduleHide(after: 2.0)
         }
 

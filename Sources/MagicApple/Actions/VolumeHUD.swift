@@ -42,6 +42,14 @@ final class VolumeHUD {
         return p
     }
 
+    func dumpPNG(_ url: URL) {
+        guard let v = panel?.contentView else { return }
+        v.layoutSubtreeIfNeeded()
+        guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+    }
+
     func show(level: Double?) {
         let p = panel ?? makePanel()
         panel = p

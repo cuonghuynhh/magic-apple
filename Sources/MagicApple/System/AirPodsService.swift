@@ -153,7 +153,8 @@ final class AirPodsService {
     }
 
     private func provisionalCancel(key: String, reason: String) {
-        guard provisionalWork.removeValue(forKey: key) != nil else { return }
+        guard let work = provisionalWork.removeValue(forKey: key) else { return }
+        work.cancel()
         log.notice("\(key, privacy: .public) provisional end (\(reason, privacy: .public))")
     }
 

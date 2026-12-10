@@ -19,7 +19,7 @@ Hai điểm khác biệt người dùng đã đồng ý theo đuổi:
 | # | Trigger | Action |
 |---|---------|--------|
 | 1 | 3 Finger Tap | Middle Click tại vị trí con trỏ hiện tại |
-| 2 | 4 Finger Click (bấm vật lý / force click khi 4 ngón đang chạm) | ⌘W (click gốc bị nuốt, không truyền đi) |
+| 2 | 4 Finger Click (bấm vật lý khi 4 ngón đang chạm) | ⌘W (click gốc bị nuốt, không truyền đi). *(Quyết định của Devin)* Mỗi lần bấm chỉ bắn một lần; nhấn sâu force click không bắn thêm; không cố chặn rung haptic của phần cứng. |
 | 3 | TipTap Left (1 ngón giữ yên, ngón thứ 2 tap bên **trái** nó) | ⌥⌘← |
 | 4 | TipTap Right (1 ngón giữ yên, ngón thứ 2 tap bên **phải** nó) | ⌥⌘→ |
 | 5 | 1 ngón vuốt dọc ở mép trái | **Âm lượng kiểu thanh trượt** (continuous, xem 2.2) |
@@ -33,6 +33,7 @@ Hai điểm khác biệt người dùng đã đồng ý theo đuổi:
 - Nếu đang mute và người dùng kéo lên → bỏ mute. Kéo về 0 → giữ ở 0 (không tự bật mute).
 - Hiển thị **HUD riêng** (panel không viền, giống HUD hệ thống, giữa-dưới màn hình chứa con trỏ), cập nhật theo thời gian thực, mờ dần ~1s sau khi nhấc tay.
 - **Con trỏ không được di chuyển** trong lúc kéo âm lượng (chặn mouseMoved bằng CGEventTap khi gesture đang hoạt động).
+- *(Quyết định của Devin)* Chính sách "giành" touch: khi 1 ngón **đặt xuống** trong vùng mép trái, app tạm giữ (buffer) các mouseMoved ngay từ đầu cho đến khi xác định được hướng (vài mm). Nếu hướng chủ đạo là dọc → giành touch làm thanh trượt, bỏ các chuyển động đã giữ. Nếu là ngang / không rõ, hoặc có ngón thứ 2 chạm, hoặc có click → nhả, phát lại chuyển động đã giữ thành một delta để con trỏ bắt kịp. Mục tiêu: không có volume bắn nhầm và con trỏ không bị "đứng hình" giữa chừng.
 - Thiết bị output không hỗ trợ chỉnh âm lượng phần mềm (vd. một số HDMI) → HUD hiển thị trạng thái không hỗ trợ, không làm gì.
 
 ### 2.3 Lướt tab bằng 3 ngón
@@ -48,18 +49,22 @@ Thay Touch Bar mặc định bằng Touch Bar của app (system-modal), giữ Co
 2. Ngày giờ, định dạng `Tue 01/12 12:08 AM` (`EEE dd/MM h:mm a`), cập nhật đúng biên phút.
 3. Thời gian pin còn lại: `∞` khi đang cắm sạc (AC), `h:mm` khi chạy pin, ký hiệu chờ khi hệ thống đang ước tính. Cập nhật theo thông báo thay đổi nguồn điện (IOPowerSources), không polling.
 4. Dock widget: icon các app đang chạy (activation policy `.regular`), chấm nhỏ dưới mỗi icon, chạm để activate app. Cuộn ngang nếu tràn. Cập nhật theo thông báo NSWorkspace (launch/terminate/activate). Icon được cache ở kích thước nhỏ.
-- Mở lại Touch Bar app sau khi đã đóng: qua một item trên Control Strip và qua menu bar.
-- Tự hiện lại khi app khởi động và sau khi máy wake.
+- Mở lại Touch Bar app sau khi đã đóng: đường chính là menu bar. *(Quyết định của Devin)* Item trên Control Strip là tùy chọn: làm nếu API riêng cho phép đặt item vào Control Strip (như MTMR/Pock), không làm thì cũng không sao.
+- Tự hiện lại khi app khởi động và sau khi máy wake. *(Quyết định của Devin)* Trạng thái đã đóng bằng ✕ chỉ có tác dụng trong phiên chạy, không lưu vào cấu hình.
+- *(Quyết định của Devin)* Ngày giờ dùng locale `en_US_POSIX` để ra đúng `Tue 01/12 12:08 AM`, không phụ thuộc ngôn ngữ hệ thống.
 
 ### 2.5 Tự hiệu chỉnh (calibration)
 - Các ngưỡng có thể tự chỉnh, mỗi ngưỡng có **giới hạn trên/dưới** cứng: thời lượng tap tối đa, độ dịch chuyển tap tối đa, độ rộng vùng mép trái, ngưỡng quãng vuốt/khóa hướng, độ "yên" của ngón giữ trong TipTap.
 - Tín hiệu (chỉ ở mức gesture, **không** theo dõi bàn phím):
   - *Nhận nhầm*: một action rời rạc vừa chạy thì trong ~1.5s người dùng làm gesture ngược lại (TipTap trái rồi phải, hoặc ngược lại) hoặc lướt tab ngắn rồi đảo chiều ngay → siết ngưỡng liên quan một bước nhỏ.
   - *Suýt nhận*: gesture gần đạt ngưỡng nhưng bị loại, rồi trong ~1.5s người dùng thử lại và gesture đó được nhận → nới ngưỡng liên quan một bước nhỏ.
+- *(Quyết định của Devin)* Tín hiệu nhận nhầm chỉ áp dụng cho các gesture có hành động ngược lại quan sát được: TipTap trái/phải và lướt tab. ⌘W, 3 ngón tap, 3 ngón vuốt xuống chỉ dùng tín hiệu suýt nhận (vuốt lên 3 ngón thuộc về Mission Control, app không thấy được).
 - Bước chỉnh nhỏ, có kìm (clamp), lưu bền vững cùng cấu hình. Menu bar có "Reset calibration" và công tắc bật/tắt tự hiệu chỉnh.
 
 ### 2.6 App shell
 - App menu bar (LSUIElement, không có Dock icon, không cửa sổ ở bản 1).
+- *(Quyết định của Devin)* Khi tắt toàn bộ cử chỉ, event tap cho mọi sự kiện đi qua nguyên vẹn (không nuốt click, không chặn con trỏ).
+- *(Quyết định của Devin)* Phát hiện BTT: kiểm tra lúc khởi động và lắng nghe NSWorkspace khi app khác mở; nếu BTT đang chạy thì hiện cảnh báo trên menu bar (icon + dòng chữ "BetterTouchTool đang chạy, hãy thoát nó"). Không tự kill BTT.
 - Menu: Bật/tắt toàn bộ cử chỉ · Hiện Touch Bar · Tự hiệu chỉnh (bật/tắt) · Reset calibration · Mở khi đăng nhập (SMAppService) · Thoát.
 - Lần đầu chạy: hướng dẫn cấp quyền Accessibility; chỉ ra các cài đặt hệ thống cần đổi (mục 4).
 - Tự đăng ký lại thiết bị multitouch sau wake / khi danh sách thiết bị thay đổi.

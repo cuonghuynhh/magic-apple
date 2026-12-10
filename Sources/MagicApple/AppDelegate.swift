@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var touchBar: TouchBarController?
     private var statusMenu: StatusMenu?
     private var btt: BTTWatcher?
+    private let fan = FanService()
+    private var fanConflict = false
     private var permissionTimer: Timer?
     private let store = ConfigStore.shared
     private lazy var defaults = UserDefaults(suiteName: "dev.magicapple.MagicApple.prefs")
@@ -78,14 +80,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         statusMenu = makeStatusMenu()
 
+        fan.mode = store.config.fanMode
+        fan.debugEnabled = debug
+        fan.onConflict = { [weak self] in
+            self?.fanConflict = true
+            self?.store.setFanMode(.apple)
+        }
+        fan.start()
+
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
                 self?.executor?.cancelAll()
                 KeySynth.releaseAllHeld()
+                self?.fan.suspendForSleep()
             }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
                 self?.touchBar?.refreshAfterWake()
+                self?.fan.resumeFromWake()
             }
 
         if CommandLine.arguments.contains("--volume-selftest") {
@@ -106,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tap?.releasePointer(replay: false)
         tap?.stop()
         mt?.stop()
+        fan.shutdown()
     }
 
     // MARK: - permissions
@@ -140,6 +153,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if self?.btt?.isRunning == true { w.append("BetterTouchTool đang chạy — hãy thoát nó") }
             if !Permissions.trusted { w.append("Cần quyền Accessibility") }
             if !PBMultitouchAvailable() { w.append("Không tải được MultitouchSupport") }
+            if self?.fanConflict == true {
+                w.append("Một app khác đang điều khiển quạt (Vorssaint?) — hãy tắt Fan Control của nó")
+            }
             return w
         }
         menu.gesturesEnabled = { [weak self] in self?.gesturesEnabled ?? true }
@@ -161,7 +177,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             NSWorkspace.shared.open(self.store.directory)
         }
+        menu.fanStatus = { [weak self] in self?.fan.statusLine ?? "Quạt: —" }
+        menu.fanMode = { [weak self] in self?.store.config.fanMode ?? .apple }
+        menu.helperInstalled = { [weak self] in self?.fan.helperInstalled ?? false }
+        menu.helperVersionText = { [weak self] in self?.fan.helperVersion ?? "" }
+        menu.helperMismatch = { [weak self] in
+            (self?.fan.helperVersion).map { $0 != fanHelperVersion } ?? false }
+        menu.onSetFanMode = { [weak self] m in
+            self?.store.setFanMode(m)
+            self?.fan.mode = m
+        }
+        menu.onInstallHelper = { [weak self] in self?.runHelperScript("fan-install.sh") }
+        menu.onUninstallHelper = { [weak self] in self?.runHelperScript("fan-uninstall.sh") }
         return menu
+    }
+
+    private func runHelperScript(_ name: String) {
+        guard let path = Bundle.main.path(forResource: name, ofType: nil) else {
+            logger.warning("missing bundled script \(name, privacy: .public)")
+            return
+        }
+        let src = "do shell script \"sh '\''\(path)'\''\" with administrator privileges"
+        if let script = NSAppleScript(source: src) {
+            var err: NSDictionary?
+            script.executeAndReturnError(&err)
+            if let err {
+                logger.warning("helper script \(name, privacy: .public): \(err, privacy: .public)")
+            }
+        }
     }
 
     private func setGesturesEnabled(_ on: Bool) {

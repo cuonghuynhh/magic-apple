@@ -1,4 +1,5 @@
 import AppKit
+import MagicCore
 
 final class StatusMenu: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -13,6 +14,14 @@ final class StatusMenu: NSObject {
     var onResetCalibration: (() -> Void)?
     var onToggleLaunchAtLogin: ((Bool) -> Void)?
     var onOpenConfigDir: (() -> Void)?
+    var fanStatus: () -> String = { "" }
+    var fanMode: () -> FanMode = { .apple }
+    var helperInstalled: () -> Bool = { false }
+    var helperVersionText: () -> String = { "" }
+    var helperMismatch: () -> Bool = { false }
+    var onSetFanMode: ((FanMode) -> Void)?
+    var onInstallHelper: (() -> Void)?
+    var onUninstallHelper: (() -> Void)?
 
     override init() {
         super.init()
@@ -40,6 +49,9 @@ extension StatusMenu: NSMenuDelegate {
         menu.addItem(check("Tự hiệu chỉnh", state: calibrationEnabled(), action: #selector(toggleCalibration(_:))))
         menu.addItem(item("Reset calibration", action: #selector(resetCalibration)))
         menu.addItem(.separator())
+        let fan = item("Quạt", action: #selector(noop(_:)))
+        fan.submenu = fanMenu()
+        menu.addItem(fan)
         menu.addItem(check("Mở khi đăng nhập", state: launchAtLoginEnabled(), action: #selector(toggleLogin(_:))))
         menu.addItem(item("Mở thư mục cấu hình", action: #selector(openConfigDir)))
         menu.addItem(.separator())
@@ -71,4 +83,47 @@ extension StatusMenu: NSMenuDelegate {
     }
     @objc private func openConfigDir() { onOpenConfigDir?() }
     @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func noop(_ sender: NSMenuItem) {}
+
+    private func fanMenu() -> NSMenu {
+        let m = NSMenu()
+        let status = NSMenuItem(title: fanStatus(), action: nil, keyEquivalent: "")
+        status.isEnabled = false
+        m.addItem(status)
+        m.addItem(.separator())
+        let modes: [(String, FanMode)] = [
+            ("Apple (mặc định)", .apple),
+            ("Yên lặng", .quiet),
+            ("Cân bằng", .balanced),
+            ("Mát", .cool),
+        ]
+        for (title, mode) in modes {
+            let i = item(title, action: #selector(pickFanMode(_:)))
+            i.representedObject = mode.rawValue
+            i.state = mode == fanMode() ? .on : .off
+            m.addItem(i)
+        }
+        m.addItem(.separator())
+        if !helperInstalled() {
+            m.addItem(item("Cài helper điều khiển quạt…", action: #selector(installHelper)))
+        } else {
+            let v = helperVersionText()
+            let label = helperMismatch()
+                ? "Helper quạt \(v.isEmpty ? "" : "v\(v) ")— cài lại…"
+                : "Helper quạt: đã cài\(v.isEmpty ? "" : " v\(v)")"
+            let i = item(label, action: helperMismatch() ? #selector(installHelper) : #selector(noop(_:)))
+            i.isEnabled = helperMismatch()
+            m.addItem(i)
+            m.addItem(item("Gỡ helper quạt", action: #selector(uninstallHelper)))
+        }
+        return m
+    }
+
+    @objc private func pickFanMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let mode = FanMode(rawValue: raw) else { return }
+        onSetFanMode?(mode)
+    }
+    @objc private func installHelper() { onInstallHelper?() }
+    @objc private func uninstallHelper() { onUninstallHelper?() }
 }

@@ -61,6 +61,11 @@ final class ConfigStore {
         save()
     }
 
+    func setFanMode(_ m: FanMode) {
+        config.fanMode = m
+        save()
+    }
+
     func thresholds(for deviceKey: String) -> Thresholds {
         thresholdsByDevice[deviceKey] ?? .default
     }

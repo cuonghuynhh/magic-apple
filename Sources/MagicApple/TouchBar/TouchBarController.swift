@@ -350,7 +350,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             let t = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "dev.magicapple.MagicApple.temps", qos: .utility))
             t.schedule(deadline: .now(), repeating: 1.0, leeway: .milliseconds(100))
             t.setEventHandler { [weak self] in
-                let r = PBSensorsRead()
+                let r = TempsProvider.shared.current()
                 DispatchQueue.main.async { self?.applyTemps(r) }
             }
             tempsTimer = t

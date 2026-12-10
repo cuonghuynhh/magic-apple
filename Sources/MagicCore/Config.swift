@@ -60,10 +60,11 @@ public struct AppConfig: Codable, Equatable {
     /// 4-finger click must press this much harder than the resting contact
     /// area (sizeSum/baseline). 1.0 disables the force check.
     public var fourFingerClickForceRatio: Double
+    public var fanMode: FanMode
 
     public init(version: Int, bindings: [Binding], touchBar: [TouchBarWidget], calibrationEnabled: Bool,
                 volumeGain: Double = 1.25, volumeMaxGain: Double = 2.0,
-                fourFingerClickForceRatio: Double = 1.12) {
+                fourFingerClickForceRatio: Double = 1.12, fanMode: FanMode = .apple) {
         self.version = version
         self.bindings = bindings
         self.touchBar = touchBar
@@ -71,6 +72,7 @@ public struct AppConfig: Codable, Equatable {
         self.volumeGain = volumeGain
         self.volumeMaxGain = volumeMaxGain
         self.fourFingerClickForceRatio = fourFingerClickForceRatio
+        self.fanMode = fanMode
     }
 
     public init(from decoder: Decoder) throws {
@@ -83,6 +85,7 @@ public struct AppConfig: Codable, Equatable {
         volumeMaxGain = try c.decodeIfPresent(Double.self, forKey: .volumeMaxGain) ?? 2.0
         let ratio = try c.decodeIfPresent(Double.self, forKey: .fourFingerClickForceRatio) ?? 1.12
         fourFingerClickForceRatio = min(max(ratio, 1.0), 2.0)
+        fanMode = try c.decodeIfPresent(FanMode.self, forKey: .fanMode) ?? .apple
     }
 
     /// Migrates a decoded config to the current version. v2 adds the

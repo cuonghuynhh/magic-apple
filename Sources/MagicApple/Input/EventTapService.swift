@@ -72,6 +72,13 @@ final class EventTapService {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
     }
 
+    /// Called when a pending edge rest is claimed into a continuous gesture:
+    /// the hold may last arbitrarily long, so cancel the 1 s safety.
+    func pointerClaimed() {
+        holdSafety?.cancel()
+        holdSafety = nil
+    }
+
     func releasePointer(replay: Bool) {
         guard pointerHeld else { return }
         pointerHeld = false

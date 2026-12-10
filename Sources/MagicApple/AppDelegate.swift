@@ -92,6 +92,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.touchBar?.refreshAfterWake()
             }
 
+        if CommandLine.arguments.contains("--volume-selftest") {
+            runVolumeSelftest()
+        }
+
         if store.isFirstRun && !CommandLine.arguments.contains("--no-onboarding") {
             showOnboardingAlert()
         }
@@ -174,6 +178,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         executor?.cancelAll()
         tap?.enabled = false
+    }
+
+    // MARK: - volume selftest
+
+    private func runVolumeSelftest() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            guard let g = self.volume.beginGesture() else {
+                self.logger.notice("volume selftest: unsupported output device")
+                return
+            }
+            let before = g.startVolume
+            self.logger.notice("volume selftest: before=\(before, format: .fixed(precision: 3))")
+            self.volume.setVolume(g, before + 0.05)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                self.volume.setVolume(g, before)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                    self.volume.endGesture()
+                    let after = self.volume.readVolume(g)
+                    self.logger.notice("volume selftest: after=\(after ?? -1, format: .fixed(precision: 3))")
+                }
+            }
+        }
     }
 
     // MARK: - onboarding

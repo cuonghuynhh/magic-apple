@@ -6,10 +6,23 @@ import os
 /// Drives FanController and talks to the privileged helper over XPC.
 /// 1 s timer runs only while the mode isn't .apple and the helper is reachable.
 final class FanService {
-    var mode: FanMode = .apple { didSet { updateTimer() } }
+    /// The persisted user choice — never rewritten by the service itself.
+    var mode: FanMode = .apple {
+        didSet {
+            // an explicit pick clears any conflict pause/stop
+            suspended = false
+            pausedUntil = nil
+            conflictTimes.removeAll()
+            conflictWarning = nil
+            prevSentRPM = nil
+            updateTimer()
+        }
+    }
     private(set) var reachable = false
     private(set) var helperVersion: String?
-    var onConflict: () -> Void = {}
+    /// Non-nil while a foreign controller is suspected: pause text or,
+    /// after 3 conflicts in 10 min, the persistent stop text.
+    private(set) var conflictWarning: String?
     var debugEnabled = false
 
     private var conn: NSXPCConnection?
@@ -20,9 +33,13 @@ final class FanService {
     private var timer: DispatchSourceTimer?
     private var appleTarget: Double?
     private var lastCmd: FanCommand?
-    private var lastSentRPM = 0.0
+    /// rpm sent on the *previous* tick; nil when the last command was .auto.
+    private var prevSentRPM: Double?
     private var lastSendAt = Date.distantPast
-    private var conflictTicks = 0
+    private var detector = FanConflictDetector()
+    private var pausedUntil: Date?
+    private var suspended = false
+    private var conflictTimes: [Date] = []
     private var lastStatus = ""
     private let q = DispatchQueue(label: "dev.magicapple.MagicApple.fan", qos: .utility)
     private let logger = Logger(subsystem: "dev.magicapple.MagicApple", category: "fan")
@@ -78,7 +95,7 @@ final class FanService {
     }
 
     private func updateRetry() {
-        let want = mode != .apple && !reachable
+        let want = mode != .apple && !reachable && !suspended
         if want, retryTimer == nil {
             logger.notice("fan helper: retrying every 5s")
             let t = DispatchSource.makeTimerSource(queue: q)
@@ -100,7 +117,7 @@ final class FanService {
 
     func updateTimer() {
         updateRetry()
-        let want = mode != .apple && reachable
+        let want = mode != .apple && reachable && !suspended
         if want, timer == nil {
             controller.mode = mode
             let t = DispatchSource.makeTimerSource(queue: q)
@@ -111,26 +128,71 @@ final class FanService {
         } else if !want, let t = timer {
             timer = nil
             t.cancel()
-            if mode == .apple { sendAuto() }
+            if mode == .apple && !suspended { sendAuto(reason: "mode apple") }
         }
         controller.mode = mode
     }
 
-    func suspendForSleep() { sendAuto() }
+    func suspendForSleep() { sendAuto(reason: "sleep") }
     func resumeFromWake() { updateTimer() }
 
     /// Best-effort synchronous auto before exit.
     func shutdown() {
+        sendAuto(reason: "quit")
         let sem = DispatchSemaphore(value: 0)
         remote()?.setAuto { _, _ in sem.signal() }
         _ = sem.wait(timeout: .now() + 0.5)
     }
 
-    private func sendAuto() {
+    /// Auto for a non-curve reason (conflict, sleep, quit, user picked Apple).
+    /// Logs the transition — curve-driven transitions are logged in tick().
+    private func sendAuto(reason: String) {
         remote()?.setAuto { _, _ in }
+        logger.notice("fan: auto (reason: \(reason, privacy: .public))")
+    }
+
+    /// Three consecutive foreign readbacks: someone else is writing the fan.
+    /// Send auto and pause 60 s (does NOT touch the persisted mode); three
+    /// conflicts within 10 min stop control until the user re-picks a mode.
+    private func handleConflict(fan: PBFanStats, prevSent: Double) {
+        prevSentRPM = nil
+        lastCmd = nil
+        let detail: String
+        if fan.valid & 16 != 0 && fan.mode == 0 {
+            detail = "F0Md=0 ×3"
+        } else {
+            detail = String(format: "F0Tg=%.0f vs sent %.0f ×3",
+                            fan.valid & 2 != 0 ? Double(fan.target) : -1, prevSent)
+        }
+        sendAuto(reason: "conflict: \(detail)")
+
+        let now = Date()
+        conflictTimes.append(now)
+        conflictTimes = conflictTimes.filter { now.timeIntervalSince($0) < 600 }
+        if conflictTimes.count >= 3 {
+            suspended = true
+            pausedUntil = nil
+            conflictWarning = "Một app khác đang điều khiển quạt — đã tạm dừng; chọn lại chế độ trong menu Quạt"
+            logger.notice("fan: stopped (3 conflicts in 10 min)")
+            updateTimer()
+        } else {
+            pausedUntil = now.addingTimeInterval(60)
+            conflictWarning = "Một app khác đang điều khiển quạt — tạm dừng 60 s"
+            logger.notice("fan: paused 60s")
+        }
     }
 
     private func tick() {
+        let now = Date()
+        if let until = pausedUntil {
+            if now < until {
+                lastStatus = "Quạt: tạm dừng 60 s (xung đột)"
+                return
+            }
+            pausedUntil = nil
+            conflictWarning = nil
+            logger.notice("fan: resumed")
+        }
         let t = TempsProvider.shared.current()
         let fan = PBSensorsFan()
         if fan.valid & 16 != 0 && fan.mode == 0, fan.valid & 2 != 0 {
@@ -142,46 +204,56 @@ final class FanService {
                                                          maxRPM: Double(fan.maxRPM)))
             limitsKnown = true
         }
-        var inputs = FanInputs(
+
+        // Conflict check on this readback — it reflects what we sent on the
+        // PREVIOUS tick, so compare before computing/sending the new command.
+        if let prev = prevSentRPM,
+           detector.observe(readMode: fan.valid & 16 != 0 ? fan.mode : 1,
+                            readTarget: fan.valid & 2 != 0 ? Double(fan.target) : nil,
+                            prevSent: prev,
+                            sentAgo: now.timeIntervalSince(lastSendAt),
+                            now: now.timeIntervalSince1970) {
+            handleConflict(fan: fan, prevSent: prev)
+        }
+        if suspended || pausedUntil != nil {
+            let chip = [t.valid & 1 != 0 ? Double(t.cpu) : nil,
+                        t.valid & 2 != 0 ? Double(t.gpu) : nil].compactMap { $0 }.max() ?? 0
+            lastStatus = suspended
+                ? "Quạt: tạm dừng (xung đột)"
+                : String(format: "Quạt: tạm dừng 60 s (xung đột) · chip %.0f°", chip)
+            return
+        }
+
+        let inputs = FanInputs(
             cpuMax: t.valid & 1 != 0 ? Double(t.cpu) : nil,
             gpuMax: t.valid & 2 != 0 ? Double(t.gpu) : nil,
             battery: t.valid & 4 != 0 ? Double(t.battery) : nil,
-            now: Date().timeIntervalSince1970,
+            now: now.timeIntervalSince1970,
             appleTargetRPM: appleTarget)
         let cmd = controller.step(inputs)
 
         // send when the command changes, or every 2 s as a heartbeat
-        if cmd != lastCmd || Date().timeIntervalSince(lastSendAt) > 2 {
+        if cmd != lastCmd {
+            switch cmd {
+            case .auto: logger.notice("fan: auto (reason: curve idle)")
+            case .manual: logger.notice("fan: manual (curve)")
+            }
+        }
+        if cmd != lastCmd || now.timeIntervalSince(lastSendAt) > 2 {
             switch cmd {
             case .auto:
                 remote()?.setAuto { _, _ in }
-                lastSentRPM = 0
+                prevSentRPM = nil
             case .manual(let rpm):
                 remote()?.setTarget(rpm: rpm) { ok, err in
                     if !ok {
-                        self.q.async { self.conflictTicks += 1 }
                         self.logger.warning("setTarget failed: \(err ?? "?", privacy: .public)")
                     }
                 }
-                lastSentRPM = rpm
+                prevSentRPM = rpm
             }
-            lastSendAt = Date()
+            lastSendAt = now
             lastCmd = cmd
-        }
-
-        // conflict: we command manual but the SMC says auto / another target
-        if case .manual = cmd, fan.valid & 16 != 0 {
-            let foreign = fan.mode == 0 ||
-                (fan.valid & 2 != 0 && abs(Double(fan.target) - lastSentRPM) > 200)
-            conflictTicks = foreign ? conflictTicks + 1 : 0
-            if conflictTicks >= 3 {
-                conflictTicks = 0
-                mode = .apple
-                sendAuto()
-                DispatchQueue.main.async { self.onConflict() }
-            }
-        } else {
-            conflictTicks = 0
         }
 
         let chip = [t.valid & 1 != 0 ? Double(t.cpu) : nil,

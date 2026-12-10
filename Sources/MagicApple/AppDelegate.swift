@@ -13,7 +13,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusMenu: StatusMenu?
     private var btt: BTTWatcher?
     private let fan = FanService()
-    private var fanConflict = false
     private var permissionTimer: Timer?
     private let store = ConfigStore.shared
     private lazy var defaults = UserDefaults(suiteName: "dev.magicapple.MagicApple.prefs")
@@ -84,10 +83,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         fan.mode = store.config.fanMode
         fan.debugEnabled = debug
-        fan.onConflict = { [weak self] in
-            self?.fanConflict = true
-            self?.store.setFanMode(.apple)
-        }
         fan.start()
 
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -157,9 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if self?.btt?.isRunning == true { w.append("BetterTouchTool đang chạy — hãy thoát nó") }
             if !Permissions.trusted { w.append("Cần quyền Accessibility") }
             if !PBMultitouchAvailable() { w.append("Không tải được MultitouchSupport") }
-            if self?.fanConflict == true {
-                w.append("Một app khác đang điều khiển quạt (Vorssaint?) — hãy tắt Fan Control của nó")
-            }
+            if let warn = self?.fan.conflictWarning { w.append(warn) }
             return w
         }
         menu.gesturesEnabled = { [weak self] in self?.gesturesEnabled ?? true }

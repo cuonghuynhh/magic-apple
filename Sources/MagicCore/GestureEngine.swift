@@ -51,6 +51,7 @@ public final class GestureEngine {
         var restID: Int32
         var tapID: Int32
         var downT: Double
+        var restX: Double, restY: Double   // rest-finger position (mm) at tap-down
         var side: Side
     }
 
@@ -72,9 +73,23 @@ public final class GestureEngine {
     private var edgeStartT = 0.0
     private var pendingTip: TipCandidate?
     private var clicked = false
+    private var lastFrame: TouchFrame?
+    private var lastTipTapFireT: Double?
 
     private var w: Double { geometry.widthMM }
     private var h: Double { geometry.heightMM }
+
+    public var needsTicks: Bool { edgeMode == .pending || activeContinuous != nil }
+
+    public func tick(at t: Double) -> [GestureEvent] {
+        guard var f = lastFrame else { return [] }
+        f.timestamp = t
+        return process(f)
+    }
+
+    public func suppressesSecondaryClick(at t: Double) -> Bool {
+        pendingTip != nil || (lastTipTapFireT.map { t - $0 <= 0.25 } ?? false)
+    }
 
     public func consumeClick() -> Trigger? {
         let t = Trigger.click(fingers: touchCount)
@@ -99,6 +114,7 @@ public final class GestureEngine {
     }
 
     public func process(_ frame: TouchFrame) -> [GestureEvent] {
+        lastFrame = frame
         var events: [GestureEvent] = []
         let now = frame.timestamp
         let wasEmpty = states.isEmpty
@@ -148,6 +164,7 @@ public final class GestureEngine {
             if frame.touches.count == 2, !clicked {
                 if let rest = states.first(where: { $0.key != t.id }), now - rest.value.downT >= 0.10 {
                     pendingTip = TipCandidate(restID: rest.key, tapID: t.id, downT: now,
+                                              restX: rest.value.x, restY: rest.value.y,
                                               side: t.x * w < rest.value.x ? .left : .right)
                 }
             } else if frame.touches.count > 2 {
@@ -264,11 +281,12 @@ public final class GestureEngine {
         guard !clicked, let tap = states[tip.tapID], let rest = states[tip.restID] else { return }
         let trig = Trigger.tipTap(side: tip.side)
         guard enabled.contains(trig) else { return }
-        guard rest.maxDisp <= thresholds[.tipTapRestMaxMoveMM] else { return }
+        guard hypot(rest.x - tip.restX, rest.y - tip.restY) <= thresholds[.tipTapRestMaxMoveMM] else { return }
         let dur = upT - tip.downT
         let maxDur = thresholds[.tapMaxDuration]
         let maxMove = thresholds[.tapMaxMovementMM]
         if dur <= maxDur && tap.maxDisp <= maxMove {
+            lastTipTapFireT = upT
             events.append(.discrete(trig))
         } else if dur > maxDur && dur <= 1.5 * maxDur && tap.maxDisp <= maxMove {
             events.append(.nearMiss(trig, .tapMaxDuration))

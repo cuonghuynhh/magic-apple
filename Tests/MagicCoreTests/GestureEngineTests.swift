@@ -222,3 +222,102 @@ private func tapScript(duration waitTime: Double = 0.04) -> Script {
     for f in s2.frames { _ = e2.process(f) }
     #expect(e2.reset() == [.releasePointer(replay: true)])
 }
+
+@Test func tipTapAfterMovingRestFinger() {
+    let s = Script()
+    s.down(1, x: 60, y: 50)
+    s.move(1, dx: 20, dy: 0, over: 0.2)   // rest finger moves 20 mm, then stops
+    s.wait(0.2)
+    s.down(2, x: 100, y: 50)              // tap right of it
+    s.wait(0.05)
+    s.up(2)
+    s.up(1)
+    #expect(run(makeEngine(), s) == [.discrete(.tipTap(side: .right))])
+}
+
+@Test func tipTapRestFingerMovingDuringTapRejected() {
+    let s = Script()
+    s.down(1, x: 80, y: 50)
+    s.wait(0.2)
+    s.down(2, x: 100, y: 50)
+    s.move(1, dx: 3, dy: 0, over: 0.03)   // rest finger moves during B's tap
+    s.up(2)
+    s.up(1)
+    #expect(run(makeEngine(), s).isEmpty)
+}
+
+@Test func secondaryClickSuppressedAroundTipTap() {
+    let e = makeEngine()
+    let s = Script()
+    s.down(1, x: 80, y: 50)
+    s.wait(0.15)
+    s.down(2, x: 100, y: 50)
+    s.wait(0.05)
+    s.up(2)
+    s.up(1)
+    var suppressDuring = false
+    var tAfterFire = 0.0
+    for f in s.frames {
+        for ev in e.process(f) {
+            if ev == .discrete(.tipTap(side: .right)) { tAfterFire = f.timestamp }
+        }
+        if e.touchCount == 2 { suppressDuring = e.suppressesSecondaryClick(at: f.timestamp) }
+    }
+    #expect(suppressDuring)
+    #expect(e.suppressesSecondaryClick(at: tAfterFire + 0.2))
+    #expect(!e.suppressesSecondaryClick(at: tAfterFire + 0.3))
+
+    let e2 = makeEngine()
+    let s2 = Script()
+    s2.down(1, x: 80, y: 50); s2.down(2, x: 60, y: 50)
+    var flag = false
+    for f in s2.frames {
+        _ = e2.process(f)
+        flag = e2.suppressesSecondaryClick(at: f.timestamp)
+    }
+    #expect(!flag)
+}
+
+@Test func tickFiresEdgeRestTimeout() {
+    let e = makeEngine()
+    let s = Script()
+    s.down(1, x: 5, y: 50)
+    var events: [GestureEvent] = []
+    var last = 0.0
+    for f in s.frames { events += e.process(f); last = f.timestamp }
+    #expect(events == [.holdPointer])
+    events += e.tick(at: last + 0.31)
+    #expect(events == [.holdPointer, .releasePointer(replay: true)])
+}
+
+@Test func tickDrivesTabAutoRepeat() {
+    let e = makeEngine()
+    var scrub = TabScrubSession(geometry: geo, stepMM: 10)
+    let s = Script()
+    s.down(1, x: 125, y: 50); s.down(2, x: 135, y: 50); s.down(3, x: 145, y: 50)
+    s.move([1, 2, 3], dx: 20, dy: 0, over: 0.1)  // reach the right edge (maxX >= 0.95), 2 steps
+    var t = 0.0
+    var steps = 0
+    for f in s.frames {
+        t = f.timestamp
+        for ev in e.process(f) {
+            if case .continuousChanged(_, let sm) = ev { steps += scrub.feed(sm) }
+        }
+    }
+    // stationary at the edge; ticks drive repeats
+    for i in 1...120 {
+        for ev in e.tick(at: t + 0.008 * Double(i)) {
+            if case .continuousChanged(_, let sm) = ev { steps += scrub.feed(sm) }
+        }
+    }
+    #expect(steps >= 3)
+}
+
+@Test func noTicksNeededWhenIdle() {
+    let e = makeEngine()
+    #expect(!e.needsTicks)
+    let s = Script()
+    s.down(1, x: 80, y: 50); s.up(1)
+    for f in s.frames { _ = e.process(f) }
+    #expect(!e.needsTicks)
+}

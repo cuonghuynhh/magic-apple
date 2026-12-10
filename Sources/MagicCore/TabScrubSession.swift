@@ -40,7 +40,6 @@ public struct TabScrubSession {
             return steps
         }
 
-        if inward > 2 { dwellStart = nil }
         if dwellStart == nil {
             dwellStart = s.timestamp
             nextRepeat = s.timestamp + 0.35

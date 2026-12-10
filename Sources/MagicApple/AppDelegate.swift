@@ -27,14 +27,84 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Hand-off: relaunch under our LaunchAgent so the launchd
+        // KeepAlive watchdog covers Finder/Spotlight/open launches too.
+        // Only when launch-at-login is on and nothing is obviously wrong —
+        // any failure falls back to running here, unmonitored.
+        let spawnedByAgent = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"]
+            == "dev.magicapple.MagicApple.agent"
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        func otherInstance() -> NSRunningApplication? {
+            guard let bid = Bundle.main.bundleIdentifier else { return nil }
+            return NSRunningApplication.runningApplications(withBundleIdentifier: bid)
+                .first { $0.processIdentifier != myPID }
+        }
+        func attemptAgentHandoff(reason: String) -> Bool {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+            p.arguments = ["kickstart", "gui/\(getuid())/dev.magicapple.MagicApple.agent"]
+            do {
+                try p.run()
+                p.waitUntilExit()
+                // kickstart returns before the spawn — confirm an agent
+                // instance actually appeared (spawn can still fail) for
+                // up to 3 s before trusting the hand-off.
+                guard p.terminationStatus == 0 else {
+                    logger.error("agent hand-off (\(reason, privacy: .public)): kickstart exited \(p.terminationStatus)")
+                    return false
+                }
+                for _ in 0..<30 where otherInstance() == nil { usleep(100_000) }
+                if let other = otherInstance() {
+                    other.activate()
+                    return true
+                }
+                logger.error("agent hand-off (\(reason, privacy: .public)): no instance spawned")
+                return false
+            } catch {
+                logger.error("agent hand-off (\(reason, privacy: .public)) failed: \(error.localizedDescription, privacy: .public)")
+                return false
+            }
+        }
+        if !spawnedByAgent,
+           Bundle.main.bundleIdentifier != nil,
+           LaunchAtLogin.enabled,
+           !CommandLine.arguments.contains("--no-handoff"),
+           !CommandLine.arguments.dropFirst().contains(where: { $0.hasPrefix("--") }) {
+            if attemptAgentHandoff(reason: "launch") {
+                exit(0)
+            }
+            // Spawn can keep failing on a stale submitted job after the
+            // bundle was replaced (launchd EX_CONFIG loop) — re-register
+            // once BTM has re-scanned and retry the hand-off once.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+                LaunchAtLogin.refresh()
+                if attemptAgentHandoff(reason: "retry") {
+                    exit(0)
+                }
+                self.logger.error("agent hand-off: retry failed — running unmonitored")
+            }
+        }
+
         // Single instance: the LaunchAgent KeepAlive respawns us after a
         // crash — never run two. exit(0) so launchd doesn't loop.
-        let myPID = ProcessInfo.processInfo.processIdentifier
-        if let bundleID = Bundle.main.bundleIdentifier,
-           let other = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-            .first(where: { $0.processIdentifier != myPID }) {
-            other.activate()
-            exit(0)
+        if otherInstance() != nil {
+            if spawnedByAgent {
+                // A launchd respawn can overlap the still-dying previous
+                // instance — give it up to 3 s to go away (re-query each
+                // poll: isTerminated on a stale object can lag).
+                var waited = 0
+                while waited < 30, let o = otherInstance(), !o.isTerminated {
+                    usleep(100_000)
+                    waited += 1
+                }
+                if let o = otherInstance(), !o.isTerminated {
+                    o.activate()
+                    exit(0)
+                }
+            } else {
+                otherInstance()?.activate()
+                exit(0)
+            }
         }
         LaunchAtLogin.migrateIfNeeded()
 

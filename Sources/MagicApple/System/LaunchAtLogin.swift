@@ -20,6 +20,19 @@ enum LaunchAtLogin {
         }
     }
 
+    /// Re-submit the agent registration. Needed after the app bundle is
+    /// replaced (update/reinstall): the submitted job keeps a stale BTM
+    /// reference and its spawn fails with EX_CONFIG until re-registered.
+    static func refresh() {
+        do {
+            try agent.unregister()
+            try agent.register()
+            logger.notice("agent re-registered (stale submission refreshed)")
+        } catch {
+            logger.error("agent refresh failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
     /// One-time move from the old main-app login item to the agent.
     static func migrateIfNeeded() {
         guard SMAppService.mainApp.status == .enabled else { return }

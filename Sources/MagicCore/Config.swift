@@ -56,15 +56,20 @@ public struct AppConfig: Codable, Equatable {
     public var volumeGain: Double
     /// Volume slider gain at ≥150 mm/s (flicks travel further).
     public var volumeMaxGain: Double
+    /// 4-finger click must press this much harder than the resting contact
+    /// area (sizeSum/baseline). 1.0 disables the force check.
+    public var fourFingerClickForceRatio: Double
 
     public init(version: Int, bindings: [Binding], touchBar: [TouchBarWidget], calibrationEnabled: Bool,
-                volumeGain: Double = 1.25, volumeMaxGain: Double = 3.0) {
+                volumeGain: Double = 1.25, volumeMaxGain: Double = 2.0,
+                fourFingerClickForceRatio: Double = 1.12) {
         self.version = version
         self.bindings = bindings
         self.touchBar = touchBar
         self.calibrationEnabled = calibrationEnabled
         self.volumeGain = volumeGain
         self.volumeMaxGain = volumeMaxGain
+        self.fourFingerClickForceRatio = fourFingerClickForceRatio
     }
 
     public init(from decoder: Decoder) throws {
@@ -74,7 +79,9 @@ public struct AppConfig: Codable, Equatable {
         touchBar = try c.decode([TouchBarWidget].self, forKey: .touchBar)
         calibrationEnabled = try c.decode(Bool.self, forKey: .calibrationEnabled)
         volumeGain = try c.decodeIfPresent(Double.self, forKey: .volumeGain) ?? 1.25
-        volumeMaxGain = try c.decodeIfPresent(Double.self, forKey: .volumeMaxGain) ?? 3.0
+        volumeMaxGain = try c.decodeIfPresent(Double.self, forKey: .volumeMaxGain) ?? 2.0
+        let ratio = try c.decodeIfPresent(Double.self, forKey: .fourFingerClickForceRatio) ?? 1.12
+        fourFingerClickForceRatio = min(max(ratio, 1.0), 2.0)
     }
 
     public static let `default` = AppConfig(

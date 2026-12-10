@@ -40,7 +40,8 @@ import Foundation
     """.data(using: .utf8)!
     let cfg = try JSONDecoder().decode(AppConfig.self, from: json)
     #expect(cfg.volumeGain == 1.25)
-    #expect(cfg.volumeMaxGain == 3.0)
+    #expect(cfg.volumeMaxGain == 2.0)
+    #expect(cfg.fourFingerClickForceRatio == 1.12)
 }
 
 @Test func oldConfigWithForceDecodes() throws {

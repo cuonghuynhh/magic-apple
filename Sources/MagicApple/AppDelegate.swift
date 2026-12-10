@@ -51,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 executor.handle(deviceKey: "", geometry: DeviceGeometry(widthMM: 0, heightMM: 0),
                                 events: [.discrete(trig)])
             })
+        tap.click4ForceRatio = { self.store.config.fourFingerClickForceRatio }
         tap.suppressesSecondaryClick = { [weak self] in self?.mt?.suppressesSecondaryClick() ?? false }
         executor.eventTap = tap
         self.tap = tap

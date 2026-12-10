@@ -105,7 +105,7 @@ final class MultitouchService {
         let now = CACurrentMediaTime()
         for i in devices.indices {
             if let t = devices[i].engine.consumeClick() {
-                return (t, devices[i].engine.fourFingerClickInfo(at: now))
+                return (t, devices[i].engine.fourFingerClickInfo(at: now + devices[i].mtOffset))
             }
         }
         return nil

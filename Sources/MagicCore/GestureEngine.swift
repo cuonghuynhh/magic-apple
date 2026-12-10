@@ -53,6 +53,17 @@ public final class GestureEngine {
         public var lastChange: Double   // ms since last touch down/up
         public var sizeSum: Double
         public var densitySum: Double
+        /// Minimum sizeSum sampled while 4 fingers were down, starting
+        /// 150 ms after the 4th touch landed.
+        public var baseline: Double
+        /// sizeSum / baseline — >1 means the press got firmer than resting.
+        public var ratio: Double
+
+        /// Time-settled AND firmer than the resting baseline (forceRatio ≤ 1.0
+        /// disables the force check).
+        public func shouldFire(forceRatio: Double) -> Bool {
+            settled && (forceRatio <= 1.0 || ratio >= forceRatio)
+        }
     }
 
     private enum Axis { case vertical, horizontal }
@@ -87,6 +98,8 @@ public final class GestureEngine {
     private var lastFrame: TouchFrame?
     private var lastTipTapFireT: Double?
     private var lastTouchChangeAt = 0.0
+    private var fourDownAt: Double?
+    private var clickBaseline = Double.infinity
 
     private var w: Double { geometry.widthMM }
     private var h: Double { geometry.heightMM }
@@ -113,14 +126,16 @@ public final class GestureEngine {
     /// Whether the 4 touches are settled: all down ≥150 ms and no touch
     /// down/up on this device in the last 150 ms. Plus telemetry for tuning.
     public func fourFingerClickInfo(at t: Double) -> Click4Info {
+        let sizeSum = states.values.reduce(0) { $0 + $1.size }
         let ageMin = states.values.map { t - $0.downT }.min() ?? 0
-        let info = Click4Info(
+        return Click4Info(
             settled: touchCount == 4 && ageMin >= 0.150 && t - lastTouchChangeAt >= 0.150,
             ageMin: ageMin * 1000,
             lastChange: (t - lastTouchChangeAt) * 1000,
-            sizeSum: states.values.reduce(0) { $0 + $1.size },
-            densitySum: states.values.reduce(0) { $0 + $1.density })
-        return info
+            sizeSum: sizeSum,
+            densitySum: states.values.reduce(0) { $0 + $1.density },
+            baseline: clickBaseline.isFinite ? clickBaseline : sizeSum,
+            ratio: clickBaseline.isFinite && clickBaseline > 0 ? sizeSum / clickBaseline : 1)
     }
 
     public func reset() -> [GestureEvent] {
@@ -167,6 +182,16 @@ public final class GestureEngine {
         let upIDs = Set(states.keys).subtracting(frame.touches.map(\.id))
         if !newDownIDs.isEmpty || !upIDs.isEmpty { lastTouchChangeAt = now }
         touchCount = frame.touches.count
+        if touchCount == 4 {
+            if fourDownAt == nil { fourDownAt = now; clickBaseline = .infinity }
+            if now - fourDownAt! >= 0.150 {
+                clickBaseline = min(clickBaseline, states.values.reduce(0) { $0 + $1.size })
+            }
+        } else {
+            fourDownAt = nil
+            clickBaseline = .infinity
+        }
+
         maxCount = max(maxCount, touchCount)
 
         if wasEmpty && touchCount == 1, let t = frame.touches.first,

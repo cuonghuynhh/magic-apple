@@ -9,8 +9,10 @@ import Testing
 }
 
 @Test func bigGapUsesCoarse() {
-    #expect(VolumePacer.nextKey(target: 0.62, current: 0.5) == .coarseUp)
-    #expect(VolumePacer.nextKey(target: 0.38, current: 0.5) == .coarseDown)
+    #expect(VolumePacer.nextKey(target: 0.7, current: 0.5) == .coarseUp)
+    #expect(VolumePacer.nextKey(target: 0.3, current: 0.5) == .coarseDown)
+    // medium gaps use fine keys now (coarse only at |d| >= 3/16)
+    #expect(VolumePacer.nextKey(target: 0.62, current: 0.5) == .fineUp)
 }
 
 @Test func smallGapUsesFine() {

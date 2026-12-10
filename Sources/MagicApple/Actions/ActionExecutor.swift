@@ -30,7 +30,7 @@ final class ActionExecutor {
                 onCalibrationSignal?(deviceKey, .nearMiss(trig, key, at: CACurrentMediaTime()))
             case .continuousBegan(let trig):
                 if actions(for: trig).contains(.volumeSlider) {
-                    if let drv = VolumeDriver() {
+                    if let drv = VolumeDriver(tracing: debug) {
                         vols[deviceKey] = (drv, drv.currentTarget, 0, 0)
                     }
                     volFrames = 0

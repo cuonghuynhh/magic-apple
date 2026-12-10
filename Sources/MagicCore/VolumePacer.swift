@@ -14,8 +14,8 @@ public enum VolumePacer {
     /// jump mode oscillated in real use.
     public static func nextKey(target: Double, current: Double) -> VolumeKey? {
         let d = target - current
-        if d >= 1.0 / 16 + 1.0 / 128 { return .coarseUp }
-        if d <= -(1.0 / 16 + 1.0 / 128) { return .coarseDown }
+        if d >= 3.0 / 16 { return .coarseUp }
+        if d <= -3.0 / 16 { return .coarseDown }
         if d >= 1.0 / 128 { return .fineUp }
         if d <= -1.0 / 128 { return .fineDown }
         return nil

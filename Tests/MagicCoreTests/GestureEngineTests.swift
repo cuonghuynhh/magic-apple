@@ -360,3 +360,61 @@ private func fourTouches(engine e: GestureEngine, downAt t0: Double, now: Double
     fourTouches(engine: e, downAt: 0, now: 0.1)
     #expect(e.fourFingerClickInfo(at: 0.1).settled == false)
 }
+
+// MARK: - click4 force ratio / clock domain
+
+@Test func ratioAboveThresholdFires() {
+    let e = GestureEngine(geometry: geo, thresholds: .default, enabled: [.click(fingers: 4)])
+    let touches = (0..<4).map { Touch(id: Int32($0 + 1), x: 0.3 + Double($0) * 0.1, y: 0.5, size: 0.6) }
+    _ = e.process(TouchFrame(timestamp: 0, touches: touches))
+    _ = e.process(TouchFrame(timestamp: 0.2, touches: touches))
+    _ = e.process(TouchFrame(timestamp: 0.3, touches: touches.map {
+        Touch(id: $0.id, x: $0.x, y: $0.y, size: $0.size * 1.2) }))
+    let i = e.fourFingerClickInfo(at: 0.3)
+    #expect(i.settled)
+    #expect(i.ratio > 1.1)
+    #expect(i.shouldFire(forceRatio: 1.12))
+}
+
+@Test func ratioBelowBlocks() {
+    let e = GestureEngine(geometry: geo, thresholds: .default, enabled: [.click(fingers: 4)])
+    let touches = (0..<4).map { Touch(id: Int32($0 + 1), x: 0.3 + Double($0) * 0.1, y: 0.5, size: 0.6) }
+    _ = e.process(TouchFrame(timestamp: 0, touches: touches))
+    _ = e.process(TouchFrame(timestamp: 0.3, touches: touches))
+    let i = e.fourFingerClickInfo(at: 0.3)
+    #expect(i.settled)
+    #expect(abs(i.ratio - 1) < 0.01)
+    #expect(i.shouldFire(forceRatio: 1.12) == false)
+}
+
+@Test func ratioOneDisables() {
+    let e = GestureEngine(geometry: geo, thresholds: .default, enabled: [.click(fingers: 4)])
+    let touches = (0..<4).map { Touch(id: Int32($0 + 1), x: 0.3 + Double($0) * 0.1, y: 0.5, size: 0.6) }
+    _ = e.process(TouchFrame(timestamp: 0, touches: touches))
+    _ = e.process(TouchFrame(timestamp: 0.3, touches: touches))
+    #expect(e.fourFingerClickInfo(at: 0.3).shouldFire(forceRatio: 1.0) == true)
+}
+
+@Test func baselineIgnoresFirst150ms() {
+    let e = GestureEngine(geometry: geo, thresholds: .default, enabled: [.click(fingers: 4)])
+    let touches = (0..<4).map { Touch(id: Int32($0 + 1), x: 0.3 + Double($0) * 0.1, y: 0.5, size: 0.9) }
+    _ = e.process(TouchFrame(timestamp: 0, touches: touches))
+    // lighter contact at 200ms — this is what sets the baseline
+    _ = e.process(TouchFrame(timestamp: 0.2, touches: touches.map {
+        Touch(id: $0.id, x: $0.x, y: $0.y, size: 0.5) }))
+    _ = e.process(TouchFrame(timestamp: 0.3, touches: touches.map {
+        Touch(id: $0.id, x: $0.x, y: $0.y, size: 0.62) }))
+    let i = e.fourFingerClickInfo(at: 0.3)
+    #expect(abs(i.baseline - 0.5 * 4) < 1e-9)
+}
+
+@Test func clickTimeUsesMtDomain() {
+    // regression: CACurrentMediaTime vs MT clock made every click "settled"
+    let e = GestureEngine(geometry: geo, thresholds: .default, enabled: [.click(fingers: 4)])
+    let touches = (0..<4).map { Touch(id: Int32($0 + 1), x: 0.3 + Double($0) * 0.1, y: 0.5) }
+    _ = e.process(TouchFrame(timestamp: 1_000_000, touches: touches))
+    _ = e.process(TouchFrame(timestamp: 1_000_000.05, touches: touches))
+    let i = e.fourFingerClickInfo(at: 1_000_000.05)
+    #expect(i.settled == false)          // only 50 ms old
+    #expect(i.ageMin < 200)              // ms, not seconds
+}

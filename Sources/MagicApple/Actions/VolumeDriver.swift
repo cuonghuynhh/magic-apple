@@ -42,8 +42,12 @@ final class VolumeDriver {
     private var lastV = 0.0
     private var lastVDir = 0
     private var stats = Stats()
+    private let tracing: Bool
+    private var traceRows = ["t_ms,finger_dy_mm,T,V,key,event"]
+    private var traceT0 = 0.0
 
-    init?() {
+    init?(tracing: Bool = false) {
+        self.tracing = tracing
         var id = AudioDeviceID(0)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
         var sysAddr = AudioObjectPropertyAddress(
@@ -63,6 +67,33 @@ final class VolumeDriver {
         target = v
         currentTarget = v
         Self.lastT = v
+        traceT0 = CACurrentMediaTime()
+    }
+
+    private func trace(_ dy: String = "", _ t: Double? = nil, _ v: Double? = nil,
+                       _ key: String = "", _ event: String = "") {
+        guard tracing else { return }
+        let ms = (CACurrentMediaTime() - traceT0) * 1000
+        traceRows.append("\(ms),\(dy),\(t.map { String($0) } ?? ""),\(v.map { String($0) } ?? ""),\(key),\(event)")
+    }
+
+    private func flushTrace() {
+        guard tracing else { return }
+        let rows = traceRows
+        DispatchQueue.global(qos: .utility).async {
+            let dir = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Logs/MagicApple")
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let name = "vol-trace-\(Int(Date().timeIntervalSince1970 * 1000)).csv"
+            try? rows.joined(separator: "\n").write(to: dir.appendingPathComponent(name),
+                                                    atomically: true, encoding: .utf8)
+            if let files = try? FileManager.default.contentsOfDirectory(atPath: dir.path)
+                .filter({ $0.hasPrefix("vol-trace-") }).sorted(), files.count > 20 {
+                for f in files.dropLast(20) {
+                    try? FileManager.default.removeItem(at: dir.appendingPathComponent(f))
+                }
+            }
+        }
     }
 
     func feed(_ t: Double, deltaY: Double) {
@@ -73,6 +104,7 @@ final class VolumeDriver {
             Self.lastT = t
             self.lastChangeAt = now
             self.guards.feed(deltaY: deltaY)
+            self.trace(deltaY == 0 ? "" : String(format: "%.3f", deltaY), t)
             self.ensureTimer()
         }
     }
@@ -124,6 +156,7 @@ final class VolumeDriver {
         let now = CACurrentMediaTime()
         guard let v = read() else { return }
         let dv = v - lastV
+        var ev = ""
         if abs(dv) >= 0.005 {
             let dir = dv > 0 ? 1 : -1
             if lastVDir != 0 && dir != lastVDir {
@@ -137,15 +170,20 @@ final class VolumeDriver {
             finish()
             return
         }
+        if abs(dv) >= 0.005 || !ev.isEmpty {
+            trace("", nil, v, "", ev)
+        }
         if inFlight {
             if v != vAtPost {
                 inFlight = false
                 guards.noteLanded()
+                ev = "landed"
             } else if now - postedAt > Self.landTimeout {
                 inFlight = false
                 stats.timeouts += 1
                 Self.totalTimeouts += 1
                 guards.noteTimeout()
+                ev = "timeout"
             } else {
                 return
             }
@@ -156,12 +194,14 @@ final class VolumeDriver {
             return
         }
         guard guards.allowKey(key, d: target - v, at: now) else { return }
+        let keyStr: String
         switch key {
-        case .coarseUp: KeySynth.volumeStep(up: true, fine: false); stats.coarse += 1
-        case .coarseDown: KeySynth.volumeStep(up: false, fine: false); stats.coarse += 1
-        case .fineUp: KeySynth.volumeStep(up: true, fine: true); stats.fine += 1
-        case .fineDown: KeySynth.volumeStep(up: false, fine: true); stats.fine += 1
+        case .coarseUp: KeySynth.volumeStep(up: true, fine: false); stats.coarse += 1; keyStr = "c+"
+        case .coarseDown: KeySynth.volumeStep(up: false, fine: false); stats.coarse += 1; keyStr = "c-"
+        case .fineUp: KeySynth.volumeStep(up: true, fine: true); stats.fine += 1; keyStr = "f+"
+        case .fineDown: KeySynth.volumeStep(up: false, fine: true); stats.fine += 1; keyStr = "f-"
         }
+        trace("", nil, v, keyStr, "post")
         inFlight = true
         vAtPost = v
         postedAt = now
@@ -173,6 +213,7 @@ final class VolumeDriver {
         Self.lastStats = stats
         Self.finishedCount += 1
         stopTimer()
+        flushTrace()
         onIdle?()
         onIdle = nil
         keepAlive = nil

@@ -26,5 +26,6 @@ void PBDeviceStop(void *device);
 #import "TouchBarPrivate.h"
 #import "smc.h"
 #import "Sensors.h"
+#import "AirPods.h"
 
 #endif

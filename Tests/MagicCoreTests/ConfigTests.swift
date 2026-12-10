@@ -13,9 +13,9 @@ import Foundation
     #expect(b[5].trigger == .swipe(fingers: 3, direction: .down) && b[5].actions == [.openApp(bundleID: "com.apple.finder")])
     #expect(b[6].trigger == .horizontalDrag(fingers: 3) && b[6].actions == [.tabScrub])
     #expect(b.allSatisfy { $0.enabled })
-    #expect(AppConfig.default.touchBar == [.dateTime(format: "EEE dd/MM h:mm a"), .batteryRemaining, .dock, .temperatures])
+    #expect(AppConfig.default.touchBar == [.dateTime(format: "EEE dd/MM h:mm a"), .batteryRemaining, .airPods, .dock, .temperatures])
     #expect(AppConfig.default.calibrationEnabled)
-    #expect(AppConfig.default.version == 2)
+    #expect(AppConfig.default.version == 3)
 }
 
 @Test func configRoundTripsThroughJSON() throws {
@@ -62,14 +62,14 @@ import Foundation
                        touchBar: [.dateTime(format: "x"), .batteryRemaining, .dock],
                        calibrationEnabled: true)
     let m = AppConfig.migrated(v1)
-    #expect(m.version == 2)
-    #expect(m.touchBar == [.dateTime(format: "x"), .batteryRemaining, .dock, .temperatures])
+    #expect(m.version == 3)
+    #expect(m.touchBar == [.dateTime(format: "x"), .batteryRemaining, .airPods, .dock, .temperatures])
 }
 
 @Test func v1ConfigWithoutDockAppendsTemperatures() {
     let v1 = AppConfig(version: 1, bindings: [],
                        touchBar: [.batteryRemaining], calibrationEnabled: true)
-    #expect(AppConfig.migrated(v1).touchBar == [.batteryRemaining, .temperatures])
+    #expect(AppConfig.migrated(v1).touchBar == [.batteryRemaining, .airPods, .temperatures])
 }
 
 @Test func v2ConfigUnchanged() {
@@ -98,4 +98,38 @@ import Foundation
 }
 @Test func labelUnknown() {
     #expect(BatteryText.label(.unknown) == "…")
+}
+
+@Test func v2ConfigMigratesAddingAirPodsAfterBattery() {
+    let v2 = AppConfig(version: 2, bindings: [],
+                       touchBar: [.dateTime(format: "x"), .batteryRemaining, .dock, .temperatures],
+                       calibrationEnabled: true)
+    let m = AppConfig.migrated(v2)
+    #expect(m.version == 3)
+    #expect(m.touchBar == [.dateTime(format: "x"), .batteryRemaining, .airPods, .dock, .temperatures])
+}
+
+@Test func v2ConfigWithoutBatteryInsertsAirPodsBeforeDock() {
+    let v2 = AppConfig(version: 2, bindings: [],
+                       touchBar: [.dock], calibrationEnabled: true)
+    #expect(AppConfig.migrated(v2).touchBar == [.airPods, .dock])
+}
+
+@Test func v2JSONWithoutAirPodsHotkeysDecodesWithDefault() throws {
+    let json = """
+    {"version":2,"calibrationEnabled":true,"bindings":[],"touchBar":[]}
+    """.data(using: .utf8)!
+    let cfg = try JSONDecoder().decode(AppConfig.self, from: json)
+    #expect(cfg.airPodsHotkeys.cycle == KeyShortcut(keyCode: 45, modifiers: [.control, .option]))
+    #expect(cfg.airPodsHotkeys.off == nil)
+    #expect(cfg.airPodsHotkeys.adaptive == nil)
+}
+
+@Test func airPodsHotkeysRoundTripsNilShortcuts() throws {
+    var cfg = AppConfig.default
+    cfg.airPodsHotkeys.transparency = KeyShortcut(keyCode: 99, modifiers: [.command])
+    let data = try JSONEncoder().encode(cfg)
+    let back = try JSONDecoder().decode(AppConfig.self, from: data)
+    #expect(back.airPodsHotkeys == cfg.airPodsHotkeys)
+    #expect(back.airPodsHotkeys.noiseCancellation == nil)
 }

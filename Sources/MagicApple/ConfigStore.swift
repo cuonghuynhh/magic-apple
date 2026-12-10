@@ -66,6 +66,11 @@ final class ConfigStore {
         save()
     }
 
+    func setAirPodsHotkeys(_ hk: AirPodsHotkeys) {
+        config.airPodsHotkeys = hk
+        save()
+    }
+
     func thresholds(for deviceKey: String) -> Thresholds {
         thresholdsByDevice[deviceKey] ?? .default
     }

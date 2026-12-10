@@ -14,7 +14,8 @@ let package = Package(
         ),
         .executableTarget(
             name: "MagicApple",
-            dependencies: ["MagicCore", "PrivateBridge"]
+            dependencies: ["MagicCore", "PrivateBridge"],
+            linkerSettings: [.linkedFramework("IOBluetooth"), .linkedFramework("Carbon")]
         ),
         .executableTarget(
             name: "MagicFanHelper",

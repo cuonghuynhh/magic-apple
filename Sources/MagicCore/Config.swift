@@ -44,6 +44,7 @@ public struct Binding: Codable, Hashable {
 public enum TouchBarWidget: Codable, Hashable {
     case dateTime(format: String)
     case batteryRemaining
+    case airPods
     case dock
     case temperatures
 }
@@ -61,10 +62,12 @@ public struct AppConfig: Codable, Equatable {
     /// area (sizeSum/baseline). 1.0 disables the force check.
     public var fourFingerClickForceRatio: Double
     public var fanMode: FanMode
+    public var airPodsHotkeys: AirPodsHotkeys
 
     public init(version: Int, bindings: [Binding], touchBar: [TouchBarWidget], calibrationEnabled: Bool,
                 volumeGain: Double = 1.25, volumeMaxGain: Double = 2.0,
-                fourFingerClickForceRatio: Double = 1.12, fanMode: FanMode = .apple) {
+                fourFingerClickForceRatio: Double = 1.12, fanMode: FanMode = .apple,
+                airPodsHotkeys: AirPodsHotkeys = AirPodsHotkeys()) {
         self.version = version
         self.bindings = bindings
         self.touchBar = touchBar
@@ -73,6 +76,7 @@ public struct AppConfig: Codable, Equatable {
         self.volumeMaxGain = volumeMaxGain
         self.fourFingerClickForceRatio = fourFingerClickForceRatio
         self.fanMode = fanMode
+        self.airPodsHotkeys = airPodsHotkeys
     }
 
     public init(from decoder: Decoder) throws {
@@ -86,10 +90,13 @@ public struct AppConfig: Codable, Equatable {
         let ratio = try c.decodeIfPresent(Double.self, forKey: .fourFingerClickForceRatio) ?? 1.12
         fourFingerClickForceRatio = min(max(ratio, 1.0), 2.0)
         fanMode = try c.decodeIfPresent(FanMode.self, forKey: .fanMode) ?? .apple
+        airPodsHotkeys = try c.decodeIfPresent(AirPodsHotkeys.self, forKey: .airPodsHotkeys)
+            ?? AirPodsHotkeys()
     }
 
     /// Migrates a decoded config to the current version. v2 adds the
-    /// temperatures widget after the dock.
+    /// temperatures widget after the dock; v3 adds the AirPods widget
+    /// right after the battery.
     public static func migrated(_ cfg: AppConfig) -> AppConfig {
         var c = cfg
         if c.version < 2 {
@@ -102,11 +109,23 @@ public struct AppConfig: Codable, Equatable {
             }
             c.version = 2
         }
+        if c.version < 3 {
+            if !c.touchBar.contains(.airPods) {
+                if let i = c.touchBar.firstIndex(of: .batteryRemaining) {
+                    c.touchBar.insert(.airPods, at: i + 1)
+                } else if let i = c.touchBar.firstIndex(of: .dock) {
+                    c.touchBar.insert(.airPods, at: i)
+                } else {
+                    c.touchBar.append(.airPods)
+                }
+            }
+            c.version = 3
+        }
         return c
     }
 
     public static let `default` = AppConfig(
-        version: 2,
+        version: 3,
         bindings: [
             Binding(trigger: .tap(fingers: 3), actions: [.middleClick]),
             Binding(trigger: .click(fingers: 4), actions: [.keyShortcut(KeyShortcut(keyCode: 13, modifiers: [.command]))]),
@@ -116,7 +135,7 @@ public struct AppConfig: Codable, Equatable {
             Binding(trigger: .swipe(fingers: 3, direction: .down), actions: [.openApp(bundleID: "com.apple.finder")]),
             Binding(trigger: .horizontalDrag(fingers: 3), actions: [.tabScrub]),
         ],
-        touchBar: [.dateTime(format: "EEE dd/MM h:mm a"), .batteryRemaining, .dock, .temperatures],
+        touchBar: [.dateTime(format: "EEE dd/MM h:mm a"), .batteryRemaining, .airPods, .dock, .temperatures],
         calibrationEnabled: true
     )
 }

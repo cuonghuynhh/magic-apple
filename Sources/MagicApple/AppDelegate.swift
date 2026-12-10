@@ -13,6 +13,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusMenu: StatusMenu?
     private var btt: BTTWatcher?
     private let fan = FanService()
+    var airPods: AirPodsService?
+    var hotkeys: HotkeyService?
+    private var airPodsWindow: AirPodsShortcutsWindow?
     private var permissionTimer: Timer?
     private let store = ConfigStore.shared
     private lazy var defaults = UserDefaults(suiteName: "dev.magicapple.MagicApple.prefs")
@@ -85,6 +88,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fan.debugEnabled = debug
         fan.start()
 
+        let airPods = AirPodsService()
+        self.airPods = airPods
+        airPods.onUpdate = { [weak self] _, target in
+            guard let self else { return }
+            if let tid = target, let d = airPods.deviceList.first(where: { $0.id == tid }),
+               let dev = airPods.device(for: tid) {
+                self.touchBar?.setAirPods(cap: d.mode.cap,
+                                          symbolName: airPods.symbolName(for: dev),
+                                          visible: true)
+            } else {
+                self.touchBar?.setAirPods(cap: "", symbolName: "airpods", visible: false)
+            }
+        }
+        touchBar?.onAirPodsTap = { [weak self] in
+            guard let self, let airPods = self.airPods, let tid = airPods.targetID else { return }
+            if let d = airPods.deviceList.first(where: { $0.id == tid }) {
+                let next = ListeningModeCycle.next(current: d.mode, cycle: d.supported)
+                airPods.optimistic(next, on: tid)
+            }
+            airPods.cycle(on: tid)
+        }
+        airPods.start()
+
+        let hk = HotkeyService()
+        hk.onFire = { [weak self] slot in
+            guard let self, let tid = self.airPods?.targetID else { return }
+            switch slot {
+            case .cycle: self.airPods?.cycle(on: tid)
+            case .off: self.airPods?.set(.off, on: tid)
+            case .noiseCancellation: self.airPods?.set(.noiseCancellation, on: tid)
+            case .transparency: self.airPods?.set(.transparency, on: tid)
+            case .adaptive: self.airPods?.set(.adaptive, on: tid)
+            }
+        }
+        hk.onConflictsChanged = { [weak self] in
+            self?.airPodsWindow?.conflicts = self?.hotkeys?.conflicts ?? [:]
+        }
+        hk.registerAll(store.config.airPodsHotkeys)
+        self.hotkeys = hk
+
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
                 self?.executor?.cancelAll()
@@ -109,6 +152,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if CommandLine.arguments.contains("--temps-trace") {
             runTempsTrace()
+        }
+        if CommandLine.arguments.contains("--airpods-selftest") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { self.runAirPodsSelftest() }
         }
         #endif
 
@@ -193,7 +239,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         menu.onInstallHelper = { [weak self] in self?.runHelperScript("fan-install.sh") }
         menu.onUninstallHelper = { [weak self] in self?.runHelperScript("fan-uninstall.sh") }
+        menu.airPodsDevices = { [weak self] in self?.airPods?.deviceList ?? [] }
+        menu.airPodsHotkeys = { [weak self] in
+            self?.store.config.airPodsHotkeys ?? AirPodsHotkeys() }
+        menu.onAirPodsMode = { [weak self] id, mode in self?.airPods?.set(mode, on: id) }
+        menu.onAirPodsShortcuts = { [weak self] in self?.showAirPodsShortcuts() }
         return menu
+    }
+
+    func showAirPodsShortcuts() {
+        let w = airPodsWindow ?? AirPodsShortcutsWindow(
+            hotkeys: store.config.airPodsHotkeys)
+        w.conflicts = hotkeys?.conflicts ?? [:]
+        w.onSave = { [weak self] hk in
+            self?.store.setAirPodsHotkeys(hk)
+            self?.hotkeys?.registerAll(hk)
+            w.conflicts = self?.hotkeys?.conflicts ?? [:]
+        }
+        w.onSuspend = { [weak self] on in
+            guard let self, let hk = self.hotkeys else { return }
+            hk.suspend(on, config: self.store.config.airPodsHotkeys)
+        }
+        airPodsWindow = w
+        w.present()
     }
 
     private func runHelperScript(_ name: String) {

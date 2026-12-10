@@ -23,6 +23,10 @@ final class StatusMenu: NSObject {
     var onSetFanMode: ((FanMode) -> Void)?
     var onInstallHelper: (() -> Void)?
     var onUninstallHelper: (() -> Void)?
+    var airPodsDevices: () -> [AirPodsService.Device] = { [] }
+    var airPodsHotkeys: () -> AirPodsHotkeys = { AirPodsHotkeys() }
+    var onAirPodsMode: ((ObjectIdentifier, ListeningMode) -> Void)?
+    var onAirPodsShortcuts: (() -> Void)?
 
     override init() {
         super.init()
@@ -53,6 +57,19 @@ extension StatusMenu: NSMenuDelegate {
         let fan = item("Quạt", action: #selector(noop(_:)))
         fan.submenu = fanMenu()
         menu.addItem(fan)
+        let aps = airPodsDevices()
+        if aps.isEmpty {
+            let none = item("Không có AirPods kết nối", action: #selector(noop(_:)))
+            none.isEnabled = false
+            menu.addItem(none)
+            menu.addItem(item("Phím tắt AirPods…", action: #selector(openAirPodsShortcuts)))
+        } else {
+            for d in aps {
+                let dev = item(d.name, action: #selector(noop(_:)))
+                dev.submenu = airPodsMenu(d)
+                menu.addItem(dev)
+            }
+        }
         menu.addItem(check("Mở khi đăng nhập", state: launchAtLoginEnabled(), action: #selector(toggleLogin(_:))))
         menu.addItem(item("Mở thư mục cấu hình", action: #selector(openConfigDir)))
         menu.addItem(.separator())
@@ -130,4 +147,39 @@ extension StatusMenu: NSMenuDelegate {
     }
     @objc private func installHelper() { onInstallHelper?() }
     @objc private func uninstallHelper() { onUninstallHelper?() }
+
+    // MARK: - AirPods
+
+    private struct ModeRef {
+        let device: ObjectIdentifier
+        let mode: ListeningMode
+    }
+
+    private func airPodsMenu(_ d: AirPodsService.Device) -> NSMenu {
+        let m = NSMenu()
+        let hk = airPodsHotkeys()
+        for mode in d.supported {
+            var title = mode.title
+            let sc: KeyShortcut? = switch mode {
+            case .off: hk.off
+            case .noiseCancellation: hk.noiseCancellation
+            case .transparency: hk.transparency
+            case .adaptive: hk.adaptive
+            }
+            if let sc { title += "  " + sc.display }
+            let i = item(title, action: #selector(pickAirPodsMode(_:)))
+            i.representedObject = ModeRef(device: d.id, mode: mode)
+            i.state = mode == d.mode ? .on : .off
+            m.addItem(i)
+        }
+        m.addItem(.separator())
+        m.addItem(item("Phím tắt…", action: #selector(openAirPodsShortcuts)))
+        return m
+    }
+
+    @objc private func pickAirPodsMode(_ sender: NSMenuItem) {
+        guard let ref = sender.representedObject as? ModeRef else { return }
+        onAirPodsMode?(ref.device, ref.mode)
+    }
+    @objc private func openAirPodsShortcuts() { onAirPodsShortcuts?() }
 }

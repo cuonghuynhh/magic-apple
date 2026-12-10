@@ -83,6 +83,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     static let trayIdentifier = "dev.magicapple.MagicApple.tray"
     private static let idDateTime = NSTouchBarItem.Identifier("dev.magicapple.MagicApple.datetime")
     private static let idBattery = NSTouchBarItem.Identifier("dev.magicapple.MagicApple.battery")
+    private static let idAirPods = NSTouchBarItem.Identifier("dev.magicapple.MagicApple.airpods")
     private static let idDock = NSTouchBarItem.Identifier("dev.magicapple.MagicApple.dock")
     private static let idTemps = NSTouchBarItem.Identifier("dev.magicapple.MagicApple.temps")
     private static let idTray = NSTouchBarItem.Identifier(trayIdentifier)
@@ -95,6 +96,13 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private var dateValueLabel: NSTextField?
     private var batteryCapLabel: NSTextField?
     private var batteryLabel: NSTextField?
+    private var airPodsCapLabel: NSTextField?
+    private var airPodsIcon: NSImageView?
+    private var airPodsWidthConstraint: NSLayoutConstraint?
+    /// Tap on the AirPods item → cycle listening mode.
+    var onAirPodsTap: (() -> Void)?
+    /// Content width sized to the widest cap label ("CHỐNG ỒN"/"THÍCH ỨNG").
+    private static let airPodsContentWidth: CGFloat = 62
     private var dateCapFormat = "EEE dd/MM"
     private var dateValueFormat = "h:mm a"
     private var dockHost: NSView?
@@ -166,6 +174,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             switch w {
             case .dateTime: ids.append(Self.idDateTime)
             case .batteryRemaining: ids.append(Self.idBattery)
+            case .airPods: ids.append(Self.idAirPods)
             case .dock: ids.append(Self.idDock)
             case .temperatures: ids.append(Self.idTemps)
             }
@@ -216,6 +225,10 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             updateBattery()
             let item = NSCustomTouchBarItem(identifier: identifier)
             item.view = col
+            return item
+        case Self.idAirPods:
+            let item = NSCustomTouchBarItem(identifier: identifier)
+            item.view = makeAirPodsView()
             return item
         case Self.idDock:
             let scroll = NSScrollView()
@@ -311,6 +324,72 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
               let cur = d[kIOPSCurrentCapacityKey] as? Int,
               let max = d[kIOPSMaxCapacityKey] as? Int, max > 0 else { return 0 }
         return cur * 100 / max
+    }
+
+    // MARK: - AirPods
+
+    /// [divider | cap + symbol | divider]. One button: tap cycles the
+    /// listening mode. Collapses to zero width when no capable device is
+    /// connected — the bar keeps its item list, only the width toggles.
+    private func makeAirPodsView() -> NSView {
+        let btn = NSButton(title: "", target: self, action: #selector(tapAirPods))
+        btn.isBordered = false
+        btn.setButtonType(.momentaryChange)
+        btn.title = ""
+        let cap = NSTextField(labelWithString: "")
+        cap.font = NSFont.systemFont(ofSize: 9, weight: .semibold)
+        cap.textColor = NSColor.white.withAlphaComponent(0.6)
+        cap.alignment = .center
+        let icon = NSImageView()
+        icon.contentTintColor = .white
+        let dividerL = NSView()
+        let dividerR = NSView()
+        for d in [dividerL, dividerR] {
+            d.wantsLayer = true
+            d.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.25).cgColor
+        }
+        for v in [dividerL, cap, icon, dividerR] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            btn.addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            dividerL.leadingAnchor.constraint(equalTo: btn.leadingAnchor, constant: 10),
+            dividerL.widthAnchor.constraint(equalToConstant: 1),
+            dividerL.heightAnchor.constraint(equalToConstant: 22),
+            dividerL.centerYAnchor.constraint(equalTo: btn.centerYAnchor),
+            cap.topAnchor.constraint(equalTo: btn.topAnchor, constant: 1),
+            cap.centerXAnchor.constraint(equalTo: btn.centerXAnchor),
+            cap.widthAnchor.constraint(equalToConstant: Self.airPodsContentWidth),
+            icon.topAnchor.constraint(equalTo: cap.bottomAnchor, constant: -1),
+            icon.centerXAnchor.constraint(equalTo: btn.centerXAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 15),
+            icon.heightAnchor.constraint(equalToConstant: 15),
+            dividerR.trailingAnchor.constraint(equalTo: btn.trailingAnchor, constant: -10),
+            dividerR.widthAnchor.constraint(equalToConstant: 1),
+            dividerR.heightAnchor.constraint(equalToConstant: 22),
+            dividerR.centerYAnchor.constraint(equalTo: btn.centerYAnchor),
+        ])
+        airPodsCapLabel = cap
+        airPodsIcon = icon
+        let w = btn.widthAnchor.constraint(equalToConstant: 0)
+        w.isActive = true
+        airPodsWidthConstraint = w
+        return btn
+    }
+
+    @objc private func tapAirPods() { onAirPodsTap?() }
+
+    /// Updates the item. `visible` toggles the zero-width collapse; cap is
+    /// the mode label, symbol an SF Symbol name already resolved.
+    func setAirPods(cap: String, symbolName: String, visible: Bool) {
+        airPodsCapLabel?.stringValue = cap
+        if visible {
+            let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: "AirPods")
+            let conf = NSImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+            airPodsIcon?.image = img?.withSymbolConfiguration(conf) ?? img
+        }
+        airPodsWidthConstraint?.constant =
+            visible ? Self.airPodsContentWidth + 22 : 0
     }
 
     // MARK: - dock

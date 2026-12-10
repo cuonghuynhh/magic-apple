@@ -18,6 +18,8 @@
 	<true/>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>MagicApple dùng Bluetooth để nhận AirPods và đổi chế độ nghe.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>MagicApple contributors</string>
 </dict>

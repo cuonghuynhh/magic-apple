@@ -76,3 +76,13 @@ import Foundation
     let v2 = AppConfig.default
     #expect(AppConfig.migrated(v2) == v2)
 }
+
+@Test func defaultFormatSplits() {
+    let p = TouchBarDateParts.split(format: "EEE dd/MM h:mm a")
+    #expect(p.label == "EEE dd/MM" && p.value == "h:mm a")
+}
+
+@Test func customFormatValueOnly() {
+    let p = TouchBarDateParts.split(format: "HH:mm")
+    #expect(p.label == "" && p.value == "HH:mm")
+}

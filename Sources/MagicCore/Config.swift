@@ -117,3 +117,14 @@ public struct AppConfig: Codable, Equatable {
         calibrationEnabled: true
     )
 }
+
+public enum TouchBarDateParts {
+    public static let defaultFormat = "EEE dd/MM h:mm a"
+    /// Splits a dateTime format into (capLabelFormat, valueFormat) for the
+    /// two-line Touch Bar style. The stock format becomes `EEE dd/MM` over
+    /// `h:mm a`; any other format is shown as the value with no label.
+    public static func split(format: String) -> (label: String, value: String) {
+        if format == defaultFormat { return ("EEE dd/MM", "h:mm a") }
+        return ("", format)
+    }
+}

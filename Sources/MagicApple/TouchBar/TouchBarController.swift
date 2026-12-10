@@ -15,14 +15,17 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private let widgets: [TouchBarWidget]
     private var bar: NSTouchBar?
     private var trayItem: NSCustomTouchBarItem?
-    private var dateLabel: NSTextField?
+    private var dateCapLabel: NSTextField?
+    private var dateValueLabel: NSTextField?
     private var batteryLabel: NSTextField?
+    private var dateCapFormat = "EEE dd/MM"
+    private var dateValueFormat = "h:mm a"
     private var dockHost: NSView?
+    private var dockWidthConstraint: NSLayoutConstraint?
     private var minuteTimer: Timer?
     private var batterySource: CFRunLoopSource?
     private var iconCache: [String: NSImage] = [:]
     private var observers: [NSObjectProtocol] = []
-    private var dateFormat = "EEE dd/MM h:mm a"
     private var started = false
     private var tempLabels: [NSTextField] = []
     private var lastTemps: [Int] = [-1, -1, -1]
@@ -49,7 +52,11 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         if let spec = widgets.compactMap({ w -> String? in
             if case .dateTime(let f) = w { return f }
             return nil
-        }).first { dateFormat = spec }
+        }).first {
+            let parts = TouchBarDateParts.split(format: spec)
+            dateCapFormat = parts.label
+            dateValueFormat = parts.value
+        }
 
         let btn = NSButton(image: NSImage(systemSymbolName: "hand.tap",
                                           accessibilityDescription: "MagicApple") ?? NSImage(),
@@ -111,22 +118,19 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     func touchBar(_ touchBar: NSTouchBar, makeItemForIdentifier identifier: NSTouchBarItem.Identifier) -> NSTouchBarItem? {
         switch identifier {
         case Self.idDateTime:
-            let label = NSTextField(labelWithString: "")
-            label.font = NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular)
-            label.textColor = .white
-            dateLabel = label
+            let (col, cap, val) = Self.column("", "", width: 70)
+            dateCapLabel = cap
+            dateValueLabel = val
             updateDate()
             let item = NSCustomTouchBarItem(identifier: identifier)
-            item.view = label
+            item.view = col
             return item
         case Self.idBattery:
-            let label = NSTextField(labelWithString: "")
-            label.font = NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular)
-            label.textColor = .white
-            batteryLabel = label
+            let (col, _, val) = Self.column("BAT", "", width: 46)
+            batteryLabel = val
             updateBattery()
             let item = NSCustomTouchBarItem(identifier: identifier)
-            item.view = label
+            item.view = col
             return item
         case Self.idDock:
             let scroll = NSScrollView()
@@ -169,9 +173,10 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     }
 
     private func updateDate() {
-        formatter.dateFormat = dateFormat
-        dateLabel?.stringValue = formatter.string(from: Date())
-        dateLabel?.sizeToFit()
+        formatter.dateFormat = dateCapFormat
+        dateCapLabel?.stringValue = formatter.string(from: Date()).uppercased()
+        formatter.dateFormat = dateValueFormat
+        dateValueLabel?.stringValue = formatter.string(from: Date())
     }
 
     // MARK: - battery
@@ -198,7 +203,6 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             text = String(format: "%d:%02d", total / 3600, (total % 3600) / 60)
         }
         batteryLabel?.stringValue = text
-        batteryLabel?.sizeToFit()
     }
 
     // MARK: - dock
@@ -279,35 +283,48 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         let size = stack.fittingSize
         doc.frame = NSRect(origin: .zero, size: size)
         // 9.5 icon slots (24 pt + 8 pt spacing each) + 8 pt of edge insets
-        scroll.widthAnchor.constraint(equalToConstant: min(size.width, 8 + 9.5 * 32)).isActive = true
+        if let c = dockWidthConstraint {
+            c.constant = min(size.width, 8 + 9.5 * 32)
+        } else {
+            let c = scroll.widthAnchor.constraint(equalToConstant: min(size.width, 8 + 9.5 * 32))
+            c.isActive = true
+            dockWidthConstraint = c
+        }
         scroll.documentView = doc
     }
 
     // MARK: - temperatures
 
+    /// Shared two-line column style: 9 pt semibold dimmed cap label over a
+    /// 15 pt semibold monospaced value.
+    private static func column(_ capText: String, _ valueText: String,
+                               width: CGFloat) -> (NSStackView, NSTextField, NSTextField) {
+        let cap = NSTextField(labelWithString: capText)
+        cap.font = NSFont.systemFont(ofSize: 9, weight: .semibold)
+        cap.textColor = NSColor.white.withAlphaComponent(0.6)
+        cap.alignment = .center
+        let val = NSTextField(labelWithString: valueText)
+        val.font = NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
+        val.textColor = .white
+        val.alignment = .center
+        let col = NSStackView(views: [cap, val])
+        col.orientation = .vertical
+        col.spacing = 0
+        col.alignment = .centerX
+        col.widthAnchor.constraint(equalToConstant: width).isActive = true
+        return (col, cap, val)
+    }
+
     private func makeTempsView() -> NSView {
         tempLabels = []
         lastTemps = [-1, -1, -1]
-        let names = ["CPU°C", "GPU°C", "BAT°C"]
         let row = NSStackView()
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 6
-        for name in names {
-            let cap = NSTextField(labelWithString: name)
-            cap.font = NSFont.systemFont(ofSize: 9, weight: .semibold)
-            cap.textColor = NSColor.white.withAlphaComponent(0.65)
-            cap.alignment = .center
-            let val = NSTextField(labelWithString: "--")
-            val.font = NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .bold)
-            val.textColor = .white
-            val.alignment = .center
+        for name in ["CPU°C", "GPU°C", "BAT°C"] {
+            let (col, _, val) = Self.column(name, "--", width: 36)
             tempLabels.append(val)
-            let col = NSStackView(views: [cap, val])
-            col.orientation = .vertical
-            col.spacing = 0
-            col.alignment = .centerX
-            col.widthAnchor.constraint(equalToConstant: 36).isActive = true
             row.addArrangedSubview(col)
         }
         return row

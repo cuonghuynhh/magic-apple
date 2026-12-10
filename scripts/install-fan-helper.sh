@@ -1,0 +1,21 @@
+#!/bin/sh
+# Installs dev.magicapple.fanhelper into /Library/PrivilegedHelperTools and
+# bootstraps its launchd plist. Requires root (run via sudo / admin prompt).
+# --dry-run prints the commands instead.
+set -eu
+DRY=0
+[ "${1:-}" = "--dry-run" ] && DRY=1
+APP="${MAGICAPPLE_APP:-/Applications/MagicApple.app}"
+SRC="$APP/Contents/Library/LaunchServices/dev.magicapple.fanhelper"
+PLIST_SRC="$APP/Contents/Resources/dev.magicapple.fanhelper.plist"
+DST=/Library/PrivilegedHelperTools/dev.magicapple.fanhelper
+PLIST_DST=/Library/LaunchDaemons/dev.magicapple.fanhelper.plist
+
+run() { if [ $DRY = 1 ]; then echo "+ $*"; else "$@"; fi; }
+
+[ "$DRY" = 1 ] || [ -f "$SRC" ] || { echo "helper not found in $APP" >&2; exit 1; }
+run install -o root -g wheel -m 0544 "$SRC" "$DST"
+run install -o root -g wheel -m 0644 "$PLIST_SRC" "$PLIST_DST"
+run launchctl bootout system/dev.magicapple.fanhelper 2>/dev/null || true
+run launchctl bootstrap system "$PLIST_DST"
+echo "fan helper installed"

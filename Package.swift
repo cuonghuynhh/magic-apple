@@ -16,6 +16,10 @@ let package = Package(
             name: "MagicApple",
             dependencies: ["MagicCore", "PrivateBridge"]
         ),
+        .executableTarget(
+            name: "MagicFanHelper",
+            dependencies: ["MagicCore", "PrivateBridge"]
+        ),
         .testTarget(
             name: "MagicCoreTests",
             dependencies: ["MagicCore"],

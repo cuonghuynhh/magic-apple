@@ -18,4 +18,16 @@ const char *PBSensorsDescription(void);
 // Reads all chosen keys in one pass (<2 ms target).
 PBTemps PBSensorsRead(void);
 
+typedef struct {
+    float actual;       // F0Ac rpm
+    float target;       // F0Tg rpm
+    float minRPM;       // F0Mn
+    float maxRPM;       // F0Mx
+    unsigned char mode; // F0Md: 0 = auto
+    unsigned int valid; // bit0 actual, bit1 target, bit2 min, bit3 max, bit4 mode
+} PBFanStats;
+
+// Reads the fan-0 control keys (no root needed).
+PBFanStats PBSensorsFan(void);
+
 #endif

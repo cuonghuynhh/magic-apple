@@ -1,4 +1,5 @@
 #import "include/Sensors.h"
+#import "include/smc.h"
 #import <IOKit/IOKitLib.h>
 #import <mach/mach.h>
 #import <dlfcn.h>
@@ -7,75 +8,20 @@
 
 #pragma mark - SMC
 
-#define kSMCHandleYPCEvent 2
-#define kSMCReadKey 5
-#define kSMCGetKeyFromIndex 8
-#define kSMCGetKeyInfo 9
-
-typedef struct {
-    char major, minor, build, reserved;
-    UInt16 release;
-} SMCVers;
-
-typedef struct {
-    UInt16 version, length;
-    UInt32 cpuPLimit, gpuPLimit, memPLimit;
-} SMCPLimit;
-
-typedef struct {
-    UInt32 dataSize;
-    UInt32 dataType;
-    char dataAttributes;
-} SMCKeyInfo;
-
-typedef struct {
-    UInt32 key;
-    SMCVers vers;
-    SMCPLimit pLimitData;
-    SMCKeyInfo keyInfo;
-    char result, status, data8;
-    UInt32 data32;
-    char bytes[32];
-} SMCKeyData;
-
 static io_connect_t smcConn;
 static UInt32 cpuKeys[32], gpuKeys[32], batKeys[16];
 static int nCpu, nGpu, nBat;
 static char descBuf[512] = "sensors uninitialised";
 static bool inited;
 
-static BOOL smcCall(SMCKeyData *in, SMCKeyData *out) {
-    size_t outSize = sizeof(SMCKeyData);
-    return IOConnectCallStructMethod(smcConn, kSMCHandleYPCEvent, in, sizeof(SMCKeyData), out, &outSize) == kIOReturnSuccess;
-}
-
 static float smcReadFlt(UInt32 key) {
-    SMCKeyData in = {0}, out = {0};
-    in.key = key;
-    in.data8 = kSMCGetKeyInfo;
-    if (!smcCall(&in, &out) || out.keyInfo.dataSize != 4) return -1;
-    memset(&in, 0, sizeof(in));
-    memset(&out, 0, sizeof(out));
-    in.key = key;
-    in.keyInfo.dataSize = 4;
-    in.data8 = kSMCReadKey;
-    if (!smcCall(&in, &out) || out.result != 0) return -1;
     float v;
-    memcpy(&v, out.bytes, 4);
+    if (!smcConn || !PB_SMCReadFlt(smcConn, key, &v)) return -1;
     return v;
 }
 
 static UInt32 indexCount(void) {
-    SMCKeyData in = {0}, out = {0};
-    in.key = ((UInt32)'#') << 24 | ((UInt32)'K') << 16 | ((UInt32)'E') << 8 | 'Y';
-    in.keyInfo.dataSize = 4;
-    in.data8 = kSMCReadKey;
-    UInt32 n = 0;
-    if (smcCall(&in, &out) && out.result == 0) {
-        memcpy(&n, out.bytes, 4);
-        n = OSSwapBigToHostInt32(n);
-    }
-    return n;
+    return smcConn ? PB_SMCIndexCount(smcConn) : 0;
 }
 
 static void adopt(UInt32 key) {
@@ -93,23 +39,19 @@ static void probeByName(void) {
         for (int i = 0; i < cl; i++) for (int j = 0; j < cl; j++) {
             UInt32 key = (UInt32)pref[p][0] << 24 | (UInt32)pref[p][1] << 16 |
                          (UInt32)cs[i] << 8 | (UInt32)cs[j];
-            SMCKeyData in = {0}, out = {0};
-            in.key = key;
-            in.data8 = kSMCGetKeyInfo;
-            if (!smcCall(&in, &out) || out.result) continue;
-            if (out.keyInfo.dataType != 'flt ' || out.keyInfo.dataSize != 4) continue;
+            uint32_t type, size;
+            if (!PB_SMCKeyInfo(smcConn, key, &type, &size)) continue;
+            if (type != 'flt ' || size != 4) continue;
             float v = smcReadFlt(key);
             if (v < 10 || v > 130) continue;
             adopt(key);
         }
     }
     for (int i = 0; i < 10; i++) {
-        UInt32 key = 'T' << 24 | 'B' << 16 | (UInt32)('0' + i) << 8 | 'T';
-        SMCKeyData in = {0}, out = {0};
-        in.key = key;
-        in.data8 = kSMCGetKeyInfo;
-        if (!smcCall(&in, &out) || out.result) continue;
-        if (out.keyInfo.dataType != 'flt ' || out.keyInfo.dataSize != 4) continue;
+        UInt32 key = PB_SMCKey((char[]){'T', 'B', (char)('0' + i), 'T'});
+        uint32_t type, size;
+        if (!PB_SMCKeyInfo(smcConn, key, &type, &size)) continue;
+        if (type != 'flt ' || size != 4) continue;
         float v = smcReadFlt(key);
         if (v < 10 || v > 130) continue;
         adopt(key);
@@ -125,20 +67,15 @@ void PBSensorsInit(void) {
     if (inited) return;
     inited = true;
 
-    io_service_t svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"));
-    if (svc && IOServiceOpen(svc, mach_task_self(), 0, &smcConn) == kIOReturnSuccess) {
+    smcConn = PB_SMCOpen();
+    if (smcConn) {
         UInt32 count = indexCount();
         for (UInt32 i = 0; i < count; i++) {
-            SMCKeyData in = {0}, out = {0};
-            in.key = i;
-            in.data8 = kSMCGetKeyFromIndex;
-            if (!smcCall(&in, &out)) continue;
-            UInt32 key = out.key;
-            memset(&in, 0, sizeof(in)); memset(&out, 0, sizeof(out));
-            in.key = key;
-            in.data8 = kSMCGetKeyInfo;
-            if (!smcCall(&in, &out)) continue;
-            if (out.keyInfo.dataType != 'flt ' || out.keyInfo.dataSize != 4) continue;
+            UInt32 key = PB_SMCKeyFromIndex(smcConn, i);
+            if (!key) continue;
+            uint32_t type, size;
+            if (!PB_SMCKeyInfo(smcConn, key, &type, &size)) continue;
+            if (type != 'flt ' || size != 4) continue;
             float v = smcReadFlt(key);
             if (v < 10 || v > 130) continue;
             adopt(key);
@@ -146,12 +83,6 @@ void PBSensorsInit(void) {
         // Apple Silicon SMC shim: index enumeration is a stub (every index
         // returns "#KEY"), so probe candidate key names instead.
         if (!nCpu && !nGpu && !nBat) probeByName();
-        IOServiceClose(smcConn);
-        smcConn = 0;
-        // reopen for reads (some SMC builds drop idle connections)
-        svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"));
-        if (svc) IOServiceOpen(svc, mach_task_self(), 0, &smcConn);
-        IOObjectRelease(svc);
     }
 
     int off = snprintf(descBuf, sizeof(descBuf), "cpu=");
@@ -258,5 +189,18 @@ PBTemps PBSensorsRead(void) {
     if (!(r.valid & 1) || !(r.valid & 2)) hidTemps(&r.cpu, &r.gpu, &r.valid);
     gettimeofday(&t1, NULL);
     r.passMs = (t1.tv_sec - t0.tv_sec) * 1000.0 + (t1.tv_usec - t0.tv_usec) / 1000.0;
+    return r;
+}
+
+PBFanStats PBSensorsFan(void) {
+    PBSensorsInit();
+    PBFanStats r = {0, 0, 0, 0, 0, 0};
+    float f;
+    uint8_t u;
+    if (PB_SMCReadFlt(smcConn, PB_SMCKey("F0Ac"), &f)) { r.actual = f; r.valid |= 1; }
+    if (PB_SMCReadFlt(smcConn, PB_SMCKey("F0Tg"), &f)) { r.target = f; r.valid |= 2; }
+    if (PB_SMCReadFlt(smcConn, PB_SMCKey("F0Mn"), &f)) { r.minRPM = f; r.valid |= 4; }
+    if (PB_SMCReadFlt(smcConn, PB_SMCKey("F0Mx"), &f)) { r.maxRPM = f; r.valid |= 8; }
+    if (PB_SMCReadUI8(smcConn, PB_SMCKey("F0Md"), &u)) { r.mode = u; r.valid |= 16; }
     return r;
 }

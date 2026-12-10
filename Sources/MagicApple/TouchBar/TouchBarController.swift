@@ -9,6 +9,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private static let idBattery = NSTouchBarItem.Identifier("dev.magicapple.MagicApple.battery")
     private static let idDock = NSTouchBarItem.Identifier("dev.magicapple.MagicApple.dock")
     private static let idTray = NSTouchBarItem.Identifier(trayIdentifier)
+    private static let idEscDummy = NSTouchBarItem.Identifier("dev.magicapple.MagicApple.escdummy")
 
     private let widgets: [TouchBarWidget]
     private var bar: NSTouchBar?
@@ -71,6 +72,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             }
         }
         bar.defaultItemIdentifiers = ids
+        bar.escapeKeyReplacementItemIdentifier = Self.idEscDummy
         self.bar = bar
         PBShowsCloseBoxWhenFrontmost(false)
         PBPresentSystemModal(bar, Self.trayIdentifier, -1)
@@ -122,6 +124,12 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             item.view = scroll
             dockHost = scroll
             updateDock()
+            return item
+        case Self.idEscDummy:
+            let v = NSView(frame: .zero)
+            v.widthAnchor.constraint(equalToConstant: 0).isActive = true
+            let item = NSCustomTouchBarItem(identifier: identifier)
+            item.view = v
             return item
         default:
             return nil

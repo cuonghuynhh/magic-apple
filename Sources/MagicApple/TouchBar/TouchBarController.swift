@@ -17,6 +17,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private var trayItem: NSCustomTouchBarItem?
     private var dateCapLabel: NSTextField?
     private var dateValueLabel: NSTextField?
+    private var batteryCapLabel: NSTextField?
     private var batteryLabel: NSTextField?
     private var dateCapFormat = "EEE dd/MM"
     private var dateValueFormat = "h:mm a"
@@ -126,7 +127,8 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             item.view = col
             return item
         case Self.idBattery:
-            let (col, _, val) = Self.column("BAT", "", width: 46)
+            let (col, cap, val) = Self.column("", "", width: 44)
+            batteryCapLabel = cap
             batteryLabel = val
             updateBattery()
             let item = NSCustomTouchBarItem(identifier: identifier)
@@ -194,15 +196,27 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
 
     private func updateBattery() {
         let secs = IOPSGetTimeRemainingEstimate()
-        let text: String
+        let remaining: BatteryText.Remaining
         switch secs {
-        case kIOPSTimeRemainingUnlimited: text = "∞"
-        case kIOPSTimeRemainingUnknown: text = "…"
-        default:
-            let total = Int(secs)
-            text = String(format: "%d:%02d", total / 3600, (total % 3600) / 60)
+        case kIOPSTimeRemainingUnlimited: remaining = .unlimited
+        case kIOPSTimeRemainingUnknown: remaining = .unknown
+        default: remaining = .seconds(Int(secs))
         }
-        batteryLabel?.stringValue = text
+        batteryCapLabel?.stringValue = BatteryText.label(remaining)
+        batteryLabel?.stringValue = "\(batteryPercent())%"
+    }
+
+    private func batteryPercent() -> Int {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return 0 }
+        for ps in list {
+            guard let d = IOPSGetPowerSourceDescription(info, ps)?.takeUnretainedValue() as? [String: Any],
+                  d[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
+                  let cur = d[kIOPSCurrentCapacityKey] as? Int,
+                  let max = d[kIOPSMaxCapacityKey] as? Int, max > 0 else { continue }
+            return cur * 100 / max
+        }
+        return 0
     }
 
     // MARK: - dock

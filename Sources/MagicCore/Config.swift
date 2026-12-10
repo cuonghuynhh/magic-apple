@@ -128,3 +128,22 @@ public enum TouchBarDateParts {
         return ("", format)
     }
 }
+
+public enum BatteryText {
+    public enum Remaining: Equatable {
+        case unlimited   // on AC power
+        case unknown     // estimating
+        case seconds(Int)
+    }
+    /// Small-cap label for the battery widget: `1H15M`, `45M`, `∞`, `…`.
+    public static func label(_ r: Remaining) -> String {
+        switch r {
+        case .unlimited: return "∞"
+        case .unknown: return "…"
+        case .seconds(let s):
+            let total = max(s, 0)
+            let h = total / 3600, m = (total % 3600) / 60
+            return h > 0 ? "\(h)H\(String(format: "%02d", m))M" : "\(m)M"
+        }
+    }
+}

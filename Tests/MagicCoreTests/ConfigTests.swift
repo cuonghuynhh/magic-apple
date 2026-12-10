@@ -86,3 +86,16 @@ import Foundation
     let p = TouchBarDateParts.split(format: "HH:mm")
     #expect(p.label == "" && p.value == "HH:mm")
 }
+
+@Test func labelHoursMinutes() {
+    #expect(BatteryText.label(.seconds(4500)) == "1H15M")
+}
+@Test func labelUnderAnHour() {
+    #expect(BatteryText.label(.seconds(2700)) == "45M")
+}
+@Test func labelUnlimited() {
+    #expect(BatteryText.label(.unlimited) == "∞")
+}
+@Test func labelUnknown() {
+    #expect(BatteryText.label(.unknown) == "…")
+}

@@ -34,7 +34,7 @@ final class FanHelper: NSObject, FanHelperProtocol {
         guard conn != 0 else { return false }
         if hasFtst { _ = PB_SMCWriteUI8(conn, PB_SMCKey("Ftst"), 1) }
         guard PB_SMCWriteUI8(conn, PB_SMCKey("F0Md"), 1) != 0 else { return false }
-        var v = Float(rpm)
+        let v = Float(rpm)
         guard PB_SMCWriteFlt(conn, PB_SMCKey("F0Tg"), v) != 0 else { return false }
         manualActive = true
         if abs(rpm - lastLoggedRPM) >= 100 {

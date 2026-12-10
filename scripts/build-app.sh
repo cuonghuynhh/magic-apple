@@ -50,9 +50,25 @@ codesign -dv "$APP" 2>&1 | grep -E "Signature|Identifier" || true
 
 if [ "${1:-}" = "--install" ]; then
     pkill -x MagicApple 2>/dev/null || true
+    # Remove the stale smd-submitted job BEFORE replacing the bundle —
+    # its LWCR binds the old binary and every spawn fails EX_CONFIG
+    # until re-registered. The BTM registration itself survives; the
+    # new app re-registers (LaunchAtLogin.refresh) on launch.
+    launchctl bootout "gui/$(id -u)/dev.magicapple.MagicApple.agent" 2>/dev/null || true
     sleep 0.5
     rm -rf /Applications/MagicApple.app
     cp -R "$APP" /Applications/MagicApple.app
+    # The smd-submitted job's LWCR binds the previous binary's cdhash —
+    # respawns fail (Launch Constraint Violation → EX_CONFIG) until BTM
+    # recomputes it (~60 s) and no re-register can hurry that. Load the
+    # agent plist directly instead: a bootstrapped job carries no launch
+    # constraint, so the app runs under KeepAlive immediately. BTM keeps
+    # owning login-time submission; the in-app refresh retries cover
+    # non-script updates. Only when the user's intent is ON (persisted
+    # in the .prefs suite) so launch-at-login OFF stays OFF.
+    if [ "$(defaults read dev.magicapple.MagicApple.prefs launchAtLogin 2>/dev/null || echo 0)" = "1" ]; then
+        launchctl bootstrap "gui/$(id -u)" /Applications/MagicApple.app/Contents/Library/LaunchAgents/dev.magicapple.MagicApple.agent.plist 2>/dev/null || true
+    fi
     open /Applications/MagicApple.app
     echo "installed and launched /Applications/MagicApple.app"
 fi

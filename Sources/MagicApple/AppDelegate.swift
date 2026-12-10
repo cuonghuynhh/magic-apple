@@ -65,6 +65,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return false
             }
         }
+        LaunchAtLogin.migrateIfNeeded()
+        LaunchAtLogin.repairIfNeeded()
         if !spawnedByAgent,
            Bundle.main.bundleIdentifier != nil,
            LaunchAtLogin.enabled,
@@ -75,14 +77,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             // Spawn can keep failing on a stale submitted job after the
             // bundle was replaced (launchd EX_CONFIG loop) — re-register
-            // once BTM has re-scanned and retry the hand-off once.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
-                LaunchAtLogin.refresh()
-                if attemptAgentHandoff(reason: "retry") {
-                    exit(0)
+            // once BTM has re-scanned and retry with bounded backoff.
+            var retries: [TimeInterval] = [15, 45, 90]
+            func scheduleHandoffRetry() {
+                guard let delay = retries.first else {
+                    self.logger.error("agent hand-off: retries exhausted — running unmonitored")
+                    return
                 }
-                self.logger.error("agent hand-off: retry failed — running unmonitored")
+                retries.removeFirst()
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    LaunchAtLogin.refresh()
+                    if attemptAgentHandoff(reason: "retry") {
+                        exit(0)
+                    }
+                    scheduleHandoffRetry()
+                }
             }
+            scheduleHandoffRetry()
         }
 
         // Single instance: the LaunchAgent KeepAlive respawns us after a
@@ -106,7 +117,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 exit(0)
             }
         }
-        LaunchAtLogin.migrateIfNeeded()
 
         let config = store.config
         let executor = ActionExecutor(config: { self.store.config })

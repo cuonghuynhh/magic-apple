@@ -251,4 +251,27 @@ extension AppDelegate {
         }
     }
 }
+extension AppDelegate {
+    /// `--multitouch-restart-stress`: hammers MultitouchService.restart()
+    /// ~300 times with 20–200 ms random spacing on main — the path a wake
+    /// + hot-plug burst takes. Prints "stress ok" and exits 0 on success.
+    func runMultitouchRestartStress() {
+        guard let mt else {
+            FileHandle.standardOutput.write("stress: no mt service\n".data(using: .utf8)!)
+            exit(1)
+        }
+        var n = 0
+        func step() {
+            mt.restart()
+            n += 1
+            if n >= 300 {
+                FileHandle.standardOutput.write("stress ok\n".data(using: .utf8)!)
+                exit(0)
+            }
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + .milliseconds(Int.random(in: 20...200))) { step() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { step() }
+    }
+}
 #endif

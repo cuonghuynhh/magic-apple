@@ -16,12 +16,13 @@ fi
 
 APP="$ROOT/build/MagicApple.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Library/LaunchServices" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Library/LaunchServices" "$APP/Contents/Library/LaunchAgents" "$APP/Contents/Resources"
 cp "$ROOT/.build/release/MagicApple" "$APP/Contents/MacOS/MagicApple"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/.build/release/MagicFanHelper" "$APP/Contents/Library/LaunchServices/dev.magicapple.fanhelper"
 cp "$ROOT/Resources/dev.magicapple.fanhelper.plist" "$APP/Contents/Resources/dev.magicapple.fanhelper.plist"
 cp "$ROOT/Resources/listening-mode-icons.json" "$APP/Contents/Resources/listening-mode-icons.json"
+cp "$ROOT/Resources/dev.magicapple.MagicApple.agent.plist" "$APP/Contents/Library/LaunchAgents/dev.magicapple.MagicApple.agent.plist"
 cp "$ROOT/scripts/install-fan-helper.sh" "$APP/Contents/Resources/fan-install.sh"
 cp "$ROOT/scripts/uninstall-fan-helper.sh" "$APP/Contents/Resources/fan-uninstall.sh"
 

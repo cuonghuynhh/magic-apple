@@ -5,7 +5,7 @@ import PrivateBridge
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let logger = Logger(subsystem: "dev.magicapple.MagicApple", category: "app")
-    private var mt: MultitouchService?
+    var mt: MultitouchService?
     private var tap: EventTapService?
     var executor: ActionExecutor?
     private var calibrators: [String: Calibrator] = [:]
@@ -27,6 +27,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Single instance: the LaunchAgent KeepAlive respawns us after a
+        // crash — never run two. exit(0) so launchd doesn't loop.
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        if let bundleID = Bundle.main.bundleIdentifier,
+           let other = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            .first(where: { $0.processIdentifier != myPID }) {
+            other.activate()
+            exit(0)
+        }
+        LaunchAtLogin.migrateIfNeeded()
+
         let config = store.config
         let executor = ActionExecutor(config: { self.store.config })
         executor.tabStepMM = { key in self.store.thresholds(for: key)[.tabStepMM] }
@@ -154,6 +165,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if CommandLine.arguments.contains("--airpods-selftest") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { self.runAirPodsSelftest() }
+        }
+        if CommandLine.arguments.contains("--multitouch-restart-stress") {
+            runMultitouchRestartStress()
         }
         #endif
 

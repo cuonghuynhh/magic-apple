@@ -117,35 +117,36 @@ int32_t PBDeviceGetFamilyID(void *device) {
 
 void PBDeviceStart(void *device, PBFrameHandler handler, void *ctx) {
     if (!loadMultitouch() || !device) return;
+    pMTRegisterContactFrameCallback(device, mtCallback);
+    if (pMTDeviceStart(device, 0) != 0) {
+        if (pMTUnregisterContactFrameCallback) pMTUnregisterContactFrameCallback(device, mtCallback);
+        return;
+    }
+    // Keep our own reference so the MultitouchSupport thread's release is
+    // never the last one racing our stop.
+    CFRetain(device);
     os_unfair_lock_lock(&gLock);
     if (gDeviceCount < PB_MAX_DEVICES) {
         gDevices[gDeviceCount++] = (typeof(gDevices[0])){ device, handler, ctx };
     }
     os_unfair_lock_unlock(&gLock);
-    pMTRegisterContactFrameCallback(device, mtCallback);
-    if (pMTDeviceStart(device, 0) != 0) {
-        os_unfair_lock_lock(&gLock);
-        for (int i = 0; i < gDeviceCount; i++) {
-            if (gDevices[i].device == device) {
-                gDevices[i] = gDevices[--gDeviceCount];
-                break;
-            }
-        }
-        os_unfair_lock_unlock(&gLock);
-        if (pMTUnregisterContactFrameCallback) pMTUnregisterContactFrameCallback(device, mtCallback);
-    }
 }
 
 void PBDeviceStop(void *device) {
     if (!device) return;
-    if (pMTDeviceStop) pMTDeviceStop(device);
-    if (pMTUnregisterContactFrameCallback) pMTUnregisterContactFrameCallback(device, mtCallback);
+    // No-op unless the device is in our table — never stop/release twice.
+    bool found = false;
     os_unfair_lock_lock(&gLock);
     for (int i = 0; i < gDeviceCount; i++) {
         if (gDevices[i].device == device) {
             gDevices[i] = gDevices[--gDeviceCount];
+            found = true;
             break;
         }
     }
     os_unfair_lock_unlock(&gLock);
+    if (!found) return;
+    if (pMTUnregisterContactFrameCallback) pMTUnregisterContactFrameCallback(device, mtCallback);
+    if (pMTDeviceStop) pMTDeviceStop(device);
+    CFRelease(device);
 }

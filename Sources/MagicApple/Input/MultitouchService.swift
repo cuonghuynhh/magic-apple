@@ -65,8 +65,12 @@ final class MultitouchService {
         }
         enumerateDevices()
         watchHotPlug()
+        // Debounced: wake + the hot-plug notifications that fire right
+        // after it collapse into one restart.
         wakeObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.restart() })
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.scheduleRestart(delay: 1.0)
+            })
         wakeObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
@@ -293,12 +297,12 @@ final class MultitouchService {
         }
     }
 
-    private func scheduleRestart() {
+    private func scheduleRestart(delay: TimeInterval = 0.5) {
         DispatchQueue.main.async { [weak self] in
             self?.restartWork?.cancel()
             let work = DispatchWorkItem { self?.restart() }
             self?.restartWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
         }
     }
 }

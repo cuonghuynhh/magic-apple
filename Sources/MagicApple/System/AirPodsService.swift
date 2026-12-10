@@ -36,6 +36,10 @@ final class AirPodsService {
     private var lstmBlocks: [String: AudioObjectPropertyListenerBlock] = [:]
     private var lsmsBlocks: [String: AudioObjectPropertyListenerBlock] = [:]
     private var confirmWork: DispatchWorkItem?
+    private var initialScan = false
+    /// Keys whose published mode is hidden while Core Audio settles
+    /// after a reconnect (lstm reads 1 for ~4 s before the real mode).
+    private var provisionalWork: [String: DispatchWorkItem] = [:]
     var onUpdate: (() -> Void)?
 
     private let log = Logger(subsystem: "dev.magicapple.MagicApple", category: "airpods")
@@ -49,7 +53,9 @@ final class AirPodsService {
         listBlock = block
         AudioObjectAddPropertyListenerBlock(
             AudioObjectID(kAudioObjectSystemObject), &connectAddr, .main, block)
+        initialScan = true
         rescan()
+        initialScan = false
     }
 
     func stop() {
@@ -105,7 +111,10 @@ final class AirPodsService {
         audioIDs[key] = audioID
         let name = stringProp(audioID, kAudioObjectPropertyName) ?? "AirPods"
         let rawMode = u32(audioID, &lstmAddr) ?? 0
-        let mode = ListeningMode(rawValue: Int(rawMode))
+        // Post-connect lstm reports a placeholder (1) for a few seconds;
+        // keep the mode unpublished (…) until the first delivery or 6 s.
+        let provisional = !initialScan
+        let mode = provisional ? nil : ListeningMode(rawValue: Int(rawMode))
         let mask = u32(audioID, &lsmsAddr) ?? 0
         let supported = ListeningMode.supportedModes(mask: mask)
         let pid = IOBluetoothDevice(addressString: key).map { Int(PBDeviceProductID($0)) } ?? -1
@@ -125,7 +134,27 @@ final class AirPodsService {
         lsmsBlocks[key] = lsmsBlock
         AudioObjectAddPropertyListenerBlock(audioID, &lstmAddr, .main, lstmBlock)
         AudioObjectAddPropertyListenerBlock(audioID, &lsmsAddr, .main, lsmsBlock)
+        if provisional {
+            log.notice("\(key, privacy: .public) provisional mode (post-connect placeholder)")
+            let work = DispatchWorkItem { [weak self] in self?.provisionalEnd(key: key) }
+            provisionalWork[key] = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
+        }
         publish()
+    }
+
+    private func provisionalEnd(key: String) {
+        provisionalWork.removeValue(forKey: key)
+        guard let audioID = audioIDs[key], devices[key] != nil else { return }
+        let mode = ListeningMode(rawValue: Int(u32(audioID, &lstmAddr) ?? 0))
+        devices[key]?.mode = mode
+        log.notice("\(key, privacy: .public) provisional end (timeout) mode=\(mode?.rawValue ?? -1)")
+        publish()
+    }
+
+    private func provisionalCancel(key: String, reason: String) {
+        guard provisionalWork.removeValue(forKey: key) != nil else { return }
+        log.notice("\(key, privacy: .public) provisional end (\(reason, privacy: .public))")
     }
 
     private func unadopt(_ key: String) {
@@ -137,6 +166,7 @@ final class AirPodsService {
             AudioObjectRemovePropertyListenerBlock(audioID, &lsmsAddr, .main, b)
         }
         devices.removeValue(forKey: key)
+        provisionalWork.removeValue(forKey: key)?.cancel()
         log.notice("disconnected \(key, privacy: .public)")
         publish()
     }
@@ -145,6 +175,7 @@ final class AirPodsService {
         guard let audioID = audioIDs[key], devices[key] != nil else { return }
         let raw = u32(audioID, &lstmAddr) ?? 0
         let mode = ListeningMode(rawValue: Int(raw))
+        provisionalCancel(key: key, reason: "lstm delivery")
         if mode != nil { confirmWork?.cancel(); confirmWork = nil } // delivery confirms
         if devices[key]?.mode != mode {
             devices[key]?.mode = mode
@@ -196,6 +227,7 @@ final class AirPodsService {
         guard let key = key ?? tid, let audioID = audioIDs[key],
               var dev = devices[key], dev.supported.contains(mode) else { return }
         confirmWork?.cancel()
+        provisionalCancel(key: key, reason: "user set")
         dev.mode = mode   // optimistic
         devices[key] = dev
         publish()

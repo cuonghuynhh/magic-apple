@@ -113,8 +113,13 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private var airPodsState: (cap: String, symbol: String, visible: Bool)?
     /// Tap on the AirPods item → cycle listening mode.
     var onAirPodsTap: (() -> Void)?
-    /// Content width sized to the widest cap label ("TRANSPARENCY").
-    private static let airPodsContentWidth: CGFloat = 76 // fits "TRANSPARENCY"
+    /// Content width follows the cap text (9 pt semibold), min the icon.
+    private static let airPodsCapFont = NSFont.systemFont(ofSize: 9, weight: .semibold)
+    /// 2 pt edge + 1 pt divider + 8 pt gap + content + 8 pt gap + 1 pt divider + 2 pt edge.
+    private static func airPodsItemWidth(cap: String) -> CGFloat {
+        let text = (cap as NSString).size(withAttributes: [.font: airPodsCapFont]).width
+        return max(20, text.rounded(.up)) + 22
+    }
     private var dateCapFormat = "EEE dd/MM"
     private var dateValueFormat = "h:mm a"
     private var dockHost: NSView?
@@ -364,18 +369,18 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             btn.addSubview(v)
         }
         NSLayoutConstraint.activate([
-            dividerL.leadingAnchor.constraint(equalTo: btn.leadingAnchor, constant: 10),
+            dividerL.leadingAnchor.constraint(equalTo: btn.leadingAnchor, constant: 2),
             dividerL.widthAnchor.constraint(equalToConstant: 1),
             dividerL.heightAnchor.constraint(equalToConstant: 22),
             dividerL.centerYAnchor.constraint(equalTo: btn.centerYAnchor),
             cap.topAnchor.constraint(equalTo: btn.topAnchor, constant: 1),
             cap.centerXAnchor.constraint(equalTo: btn.centerXAnchor),
-            cap.widthAnchor.constraint(equalToConstant: Self.airPodsContentWidth),
+            cap.widthAnchor.constraint(greaterThanOrEqualToConstant: 20),
             icon.topAnchor.constraint(equalTo: cap.bottomAnchor, constant: -1),
             icon.centerXAnchor.constraint(equalTo: btn.centerXAnchor),
             icon.widthAnchor.constraint(equalToConstant: 20),
             icon.heightAnchor.constraint(equalToConstant: 20),
-            dividerR.trailingAnchor.constraint(equalTo: btn.trailingAnchor, constant: -10),
+            dividerR.trailingAnchor.constraint(equalTo: btn.trailingAnchor, constant: -2),
             dividerR.widthAnchor.constraint(equalToConstant: 1),
             dividerR.heightAnchor.constraint(equalToConstant: 22),
             dividerR.centerYAnchor.constraint(equalTo: btn.centerYAnchor),
@@ -393,7 +398,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
                     .applying(.init(paletteColors: [.white]))
                 icon.image = img?.withSymbolConfiguration(conf) ?? img
             }
-            w.constant = st.visible ? Self.airPodsContentWidth + 22 : 0
+            w.constant = st.visible ? Self.airPodsItemWidth(cap: st.cap) : 0
         }
         return btn
     }
@@ -411,7 +416,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             airPodsIcon?.image = img?.withSymbolConfiguration(conf) ?? img
         }
         airPodsWidthConstraint?.constant =
-            visible ? Self.airPodsContentWidth + 22 : 0
+            visible ? Self.airPodsItemWidth(cap: cap) : 0
         updateDock() // shrink/restore the dock so the bar always fits
     }
 
@@ -501,7 +506,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         // n + 0.5 icons: 4 pt leading inset + n full slots (24 pt icon + 8 pt spacing) + half of the next icon.
         // When the AirPods item is visible it takes the room of whole slots.
         let slots = (airPodsState?.visible == true)
-            ? AirPodsDockLayout.slots(airPodsWidth: Double(Self.airPodsContentWidth) + 22)
+            ? AirPodsDockLayout.slots(airPodsWidth: Double(Self.airPodsItemWidth(cap: "TRANSPARENCY")))
             : AirPodsDockLayout.fullSlots
         let maxWidth: CGFloat = 4 + CGFloat(Int(slots)) * 32 + 12
         if let c = dockWidthConstraint {

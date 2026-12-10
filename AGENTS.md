@@ -54,7 +54,8 @@ signing with a warning. `make-signing-cert.sh` prints the manual
 
 - `defaults write dev.magicapple.MagicApple.prefs debugGestures -bool YES` — device enumeration, DFR symbol resolution, frame-rate-while-touching logs (subsystem `dev.magicapple.MagicApple`, `log show/stream`). NOTE: the suite is `.prefs` — `UserDefaults(suiteName: bundleID)` is invalid for bundled apps.
 - `--touchbar-cycle` — presents the Touch Bar, minimizes at +2 s, re-presents at +3.5 s (verify with `screencapture -b`).
-- Volume gesture stats: one `.notice` line per edge-slide gesture end (`vol gesture: frames=… steps=… maxLatency=…`).
+- Volume gesture stats: one `.notice` line per edge-slide gesture end (`vol gesture: frames=… audioSets=… hudKeys=… maxSettleMs=… maxLatency=…`).
+- `--volume-bench` — synthetic edge-slide swipes through ActionExecutor; logs settle time / maxErr / keys posted (compares hybrid vs prior keys-only design).
 - `--no-onboarding` — skips the first-run NSAlert.
 - The ✕ close box is suppressed by `bar.escapeKeyReplacementItemIdentifier`
   pointing at a zero-width custom item — the system draws its close glyph in

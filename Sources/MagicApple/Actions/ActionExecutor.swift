@@ -9,9 +9,8 @@ final class ActionExecutor {
     var onCalibrationSignal: ((String, CalibrationSignal) -> Void)?
 
     private var scrubs: [String: (session: TabScrubSession, geometry: DeviceGeometry)] = [:]
-    private var steppers: [String: VolumeStepper] = [:]
+    private var vols: [String: (eng: VolumeHybrid, t: Double)] = [:]
     private var volFrames = 0
-    private var volSteps = 0
     private var volMaxLatency = 0.0
     private let logger = Logger(subsystem: "dev.magicapple.MagicApple", category: "volume")
     private lazy var debug = UserDefaults(suiteName: "dev.magicapple.MagicApple.prefs")?.bool(forKey: "debugGestures") ?? false
@@ -31,9 +30,10 @@ final class ActionExecutor {
                 onCalibrationSignal?(deviceKey, .nearMiss(trig, key, at: CACurrentMediaTime()))
             case .continuousBegan(let trig):
                 if actions(for: trig).contains(.volumeSlider) {
-                    steppers[deviceKey] = VolumeStepper(heightMM: geometry.heightMM)
+                    if let eng = VolumeHybrid() {
+                        vols[deviceKey] = (eng, eng.currentTarget)
+                    }
                     volFrames = 0
-                    volSteps = 0
                     volMaxLatency = 0
                     if case .edgeSlide = trig { eventTap?.pointerClaimed() }
                 }
@@ -42,13 +42,10 @@ final class ActionExecutor {
                     KeySynth.holdModifier(.control)
                 }
             case .continuousChanged(let trig, let sample):
-                if actions(for: trig).contains(.volumeSlider), var st = steppers[deviceKey] {
-                    let steps = st.feed(deltaYMM: sample.deltaMM.y)
-                    steppers[deviceKey] = st
-                    if steps != 0 {
-                        for _ in 0..<abs(steps) { KeySynth.volumeStep(up: steps > 0) }
-                        volSteps += abs(steps)
-                    }
+                if actions(for: trig).contains(.volumeSlider), var v = vols[deviceKey] {
+                    v.t = VolumeMath.apply(current: v.t, deltaYMM: sample.deltaMM.y, heightMM: geometry.heightMM)
+                    v.eng.feed(v.t)
+                    vols[deviceKey] = v
                     if debug {
                         volFrames += 1
                         let lat = CACurrentMediaTime() - (sample.timestamp - mtOffset)
@@ -63,9 +60,11 @@ final class ActionExecutor {
                     scrubs[deviceKey] = s
                 }
             case .continuousEnded(let trig):
-                if actions(for: trig).contains(.volumeSlider), steppers.removeValue(forKey: deviceKey) != nil {
-                    if debug {
-                        logger.notice("vol gesture: frames=\(self.volFrames) steps=\(self.volSteps) maxLatency=\(self.volMaxLatency * 1000, format: .fixed(precision: 2))ms")
+                if actions(for: trig).contains(.volumeSlider), let v = vols.removeValue(forKey: deviceKey) {
+                    let frames = volFrames, maxLat = volMaxLatency, dbg = debug
+                    v.eng.end(v.t) { [weak eng = v.eng, logger] in
+                        guard dbg, let eng else { return }
+                        logger.notice("vol gesture: frames=\(frames) audioSets=\(eng.audioSets) hudKeys=\(eng.hudKeys) maxSettleMs=\(eng.maxSettleMs * 1000, format: .fixed(precision: 1)) maxLatency=\(maxLat * 1000, format: .fixed(precision: 2))ms")
                     }
                 }
                 if actions(for: trig).contains(.tabScrub), let s = scrubs.removeValue(forKey: deviceKey) {
@@ -82,7 +81,7 @@ final class ActionExecutor {
 
     func cancelAll() {
         scrubs.removeAll()
-        steppers.removeAll()
+        vols.removeAll()
         KeySynth.releaseAllHeld()
     }
 

@@ -35,6 +35,11 @@ static void callClassVoidI(Class cls, SEL sel, id a) {
 
 void PBPresentSystemModal(NSTouchBar *bar, NSString *trayIdentifier, int placement) {
     Class tb = NSClassFromString(@"NSTouchBar");
+    if (placement == -2) {
+        callClassVoidII(tb, NSSelectorFromString(@"presentSystemModalFunctionBar:systemTrayItemIdentifier:"),
+                        bar, trayIdentifier);
+        return;
+    }
     if (placement >= 0) {
         SEL sel = NSSelectorFromString(@"presentSystemModalTouchBar:placement:systemTrayItemIdentifier:");
         if ([tb respondsToSelector:sel]) {

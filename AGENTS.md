@@ -56,7 +56,10 @@ signing with a warning. `make-signing-cert.sh` prints the manual
 - `--touchbar-cycle` — presents the Touch Bar, minimizes at +2 s, re-presents at +3.5 s (verify with `screencapture -b`).
 - Volume gesture stats: one `.notice` line per edge-slide gesture end (`vol gesture: frames=… sets=… setMean=… setMax=… maxLatency=…`).
 - `--no-onboarding` — skips the first-run NSAlert.
-- `TOUCHBAR_PLACEMENT=0|1` env — use `presentSystemModalTouchBar:placement:systemTrayItemIdentifier:` instead of the 2-arg selector.
+- `TOUCHBAR_PLACEMENT=0|1|-2` env — present via `placement:` variant or
+  (-2) the legacy `presentSystemModalFunctionBar:` selector.
+- `TB_NODFR` / `TB_NOPRESENCE` / `TB_TRAYID` env — skip DFR calls /
+  control-strip presence call / override tray identifier (Touch Bar debugging).
 
 ## Hardware-only verification
 

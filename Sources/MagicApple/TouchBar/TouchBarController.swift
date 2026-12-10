@@ -4,7 +4,9 @@ import MagicCore
 import PrivateBridge
 
 final class TouchBarController: NSObject, NSTouchBarDelegate {
-    static let trayIdentifier = "dev.magicapple.MagicApple.tray"
+    static var trayIdentifier: String {
+        ProcessInfo.processInfo.environment["TB_TRAYID"] ?? "dev.magicapple.MagicApple.tray"
+    }
     private static let idDateTime = NSTouchBarItem.Identifier("dev.magicapple.MagicApple.datetime")
     private static let idBattery = NSTouchBarItem.Identifier("dev.magicapple.MagicApple.battery")
     private static let idDock = NSTouchBarItem.Identifier("dev.magicapple.MagicApple.dock")
@@ -74,9 +76,13 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         bar.defaultItemIdentifiers = ids
         self.bar = bar
         let env = ProcessInfo.processInfo.environment
-        PBShowsCloseBoxWhenFrontmost(false)
+        if env["TB_NODFR"] == nil {
+            PBShowsCloseBoxWhenFrontmost(false)
+        }
         PBPresentSystemModal(bar, Self.trayIdentifier, Int32(presentPlacement))
-        if env["TB_NOPRESENCE"] == nil { PBSetControlStripPresence(Self.trayIdentifier, true) }
+        if env["TB_NODFR"] == nil && env["TB_NOPRESENCE"] == nil {
+            PBSetControlStripPresence(Self.trayIdentifier, true)
+        }
     }
 
     func minimize() {

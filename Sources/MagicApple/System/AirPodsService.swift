@@ -80,6 +80,7 @@ final class AirPodsService {
                   uid.hasSuffix(":output") else { continue }
             let key = String(uid.dropLast(":output".count))
             seen.insert(key)
+            if let cur = audioIDs[key], cur != id { unadopt(key) }
             if audioIDs[key] == nil { adopt(key: key, audioID: id) }
         }
         for key in audioIDs.keys where !seen.contains(key) { unadopt(key) }

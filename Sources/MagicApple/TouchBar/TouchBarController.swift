@@ -296,11 +296,12 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         ])
         let size = stack.fittingSize
         doc.frame = NSRect(origin: .zero, size: size)
-        // 9.5 icon slots (24 pt + 8 pt spacing each) + 8 pt of edge insets
+        // 9.5 icons: 4 pt leading inset + 9 full slots (24 pt icon + 8 pt spacing) + half of the 10th icon
+        let maxWidth: CGFloat = 4 + 9 * 32 + 12
         if let c = dockWidthConstraint {
-            c.constant = min(size.width, 8 + 9.5 * 32)
+            c.constant = min(size.width, maxWidth)
         } else {
-            let c = scroll.widthAnchor.constraint(equalToConstant: min(size.width, 8 + 9.5 * 32))
+            let c = scroll.widthAnchor.constraint(equalToConstant: min(size.width, maxWidth))
             c.isActive = true
             dockWidthConstraint = c
         }

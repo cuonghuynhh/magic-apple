@@ -3,7 +3,18 @@
 #import <dlfcn.h>
 
 static void *dfrSym(const char *name) {
-    return dlsym(RTLD_DEFAULT, name);
+    static void *dfr;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dfr = dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",
+                     RTLD_NOW | RTLD_GLOBAL);
+    });
+    return dfr ? dlsym(dfr, name) : NULL;
+}
+
+bool PBDFRSymbolsResolved(void) {
+    return dfrSym("DFRSystemModalShowsCloseBoxWhenFrontMost") != NULL &&
+           dfrSym("DFRElementSetControlStripPresenceForIdentifier") != NULL;
 }
 
 bool PBTouchBarAvailable(void) {
@@ -22,8 +33,15 @@ static void callClassVoidI(Class cls, SEL sel, id a) {
     }
 }
 
-void PBPresentSystemModal(NSTouchBar *bar, NSString *trayIdentifier) {
+void PBPresentSystemModal(NSTouchBar *bar, NSString *trayIdentifier, int placement) {
     Class tb = NSClassFromString(@"NSTouchBar");
+    if (placement >= 0) {
+        SEL sel = NSSelectorFromString(@"presentSystemModalTouchBar:placement:systemTrayItemIdentifier:");
+        if ([tb respondsToSelector:sel]) {
+            ((void (*)(id, SEL, id, CGFloat, id))objc_msgSend)(tb, sel, bar, (CGFloat)placement, trayIdentifier);
+            return;
+        }
+    }
     SEL sel = NSSelectorFromString(@"presentSystemModalTouchBar:systemTrayItemIdentifier:");
     if ([tb respondsToSelector:sel]) {
         callClassVoidII(tb, sel, bar, trayIdentifier);

@@ -4,7 +4,8 @@
 #import <AppKit/AppKit.h>
 
 bool PBTouchBarAvailable(void);
-void PBPresentSystemModal(NSTouchBar *bar, NSString *trayIdentifier);
+bool PBDFRSymbolsResolved(void);
+void PBPresentSystemModal(NSTouchBar *bar, NSString *trayIdentifier, int placement);
 void PBMinimizeSystemModal(NSTouchBar *bar);
 void PBDismissSystemModal(NSTouchBar *bar);
 void PBAddSystemTrayItem(NSTouchBarItem *item);

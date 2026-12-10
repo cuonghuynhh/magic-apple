@@ -21,6 +21,8 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private var iconCache: [String: NSImage] = [:]
     private var observers: [NSObjectProtocol] = []
     private var dateFormat = "EEE dd/MM h:mm a"
+    private var started = false
+    var presentPlacement = -1   // -1: 2-arg selector; >=0: placement variant
     private lazy var formatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -34,25 +36,31 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
 
     var available: Bool { PBTouchBarAvailable() }
 
-    func present() {
-        guard PBTouchBarAvailable() else { return }
+    func start() {
+        guard PBTouchBarAvailable(), !started else { return }
+        started = true
         if let spec = widgets.compactMap({ w -> String? in
             if case .dateTime(let f) = w { return f }
             return nil
         }).first { dateFormat = spec }
 
-        if trayItem == nil {
-            let btn = NSButton(image: NSImage(systemSymbolName: "hand.tap",
-                                              accessibilityDescription: "MagicApple") ?? NSImage(),
-                               target: self, action: #selector(representFromTray))
-            btn.bezelStyle = .regularSquare
-            btn.isBordered = false
-            let item = NSCustomTouchBarItem(identifier: Self.idTray)
-            item.view = btn
-            trayItem = item
-            PBAddSystemTrayItem(item)
-        }
+        let btn = NSButton(image: NSImage(systemSymbolName: "hand.tap",
+                                          accessibilityDescription: "MagicApple") ?? NSImage(),
+                           target: self, action: #selector(representFromTray))
+        btn.bezelStyle = .regularSquare
+        btn.isBordered = false
+        let item = NSCustomTouchBarItem(identifier: Self.idTray)
+        item.view = btn
+        trayItem = item
+        PBAddSystemTrayItem(item)
+        startDateTimer()
+        startBatterySource()
+        watchWorkspace()
+    }
 
+    func present() {
+        guard PBTouchBarAvailable() else { return }
+        start()
         let bar = NSTouchBar()
         bar.delegate = self
         var ids: [NSTouchBarItem.Identifier] = []
@@ -65,12 +73,15 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         }
         bar.defaultItemIdentifiers = ids
         self.bar = bar
-        PBShowsCloseBoxWhenFrontmost(true)
-        PBPresentSystemModal(bar, Self.trayIdentifier)
-        PBSetControlStripPresence(Self.trayIdentifier, true)
-        startDateTimer()
-        startBatterySource()
-        watchWorkspace()
+        let env = ProcessInfo.processInfo.environment
+        if env["TB_NOCLOSE"] == nil { PBShowsCloseBoxWhenFrontmost(true) }
+        PBPresentSystemModal(bar, Self.trayIdentifier, Int32(presentPlacement))
+        if env["TB_NOPRESENCE"] == nil { PBSetControlStripPresence(Self.trayIdentifier, true) }
+    }
+
+    func minimize() {
+        guard let bar else { return }
+        PBMinimizeSystemModal(bar)
     }
 
     @objc private func representFromTray() {
@@ -232,6 +243,9 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             stack.topAnchor.constraint(equalTo: doc.topAnchor),
             stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
         ])
+        let size = stack.fittingSize
+        doc.frame = NSRect(origin: .zero, size: size)
+        scroll.widthAnchor.constraint(equalToConstant: size.width).isActive = true
         scroll.documentView = doc
     }
 

@@ -66,8 +66,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let tb = TouchBarController(widgets: config.touchBar)
         if tb.available {
+            if let pl = ProcessInfo.processInfo.environment["TOUCHBAR_PLACEMENT"],
+               let v = Int32(pl) {
+                tb.presentPlacement = Int(v)
+            }
             tb.present()
             touchBar = tb
+            if debug { logger.notice("DFR symbols resolved: \(PBDFRSymbolsResolved())") }
+            if CommandLine.arguments.contains("--touchbar-cycle") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                    tb.minimize()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { tb.present() }
+                }
+            }
         } else {
             logger.notice("Touch Bar unavailable on this machine")
         }

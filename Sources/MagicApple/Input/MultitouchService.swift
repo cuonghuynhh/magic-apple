@@ -30,6 +30,11 @@ final class MultitouchService {
     private var ioIterators: [io_iterator_t] = []
     private var restartWork: DispatchWorkItem?
 
+    var deviceKeys: [String] {
+        os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }
+        return devices.map(\.key)
+    }
+
     var deviceSummaries: [String] {
         os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }
         return devices.map {
@@ -58,8 +63,8 @@ final class MultitouchService {
         wakeObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
-                for (key, events) in self.resetAll() {
-                    self.onEvents(key, DeviceGeometry(widthMM: 0, heightMM: 0), events)
+                for (key, geo, events) in self.resetAllDetailed() {
+                    self.onEvents(key, geo, events)
                 }
             })
     }
@@ -103,12 +108,12 @@ final class MultitouchService {
         return nil
     }
 
-    func resetAll() -> [(String, [GestureEvent])] {
+    func resetAllDetailed() -> [(String, DeviceGeometry, [GestureEvent])] {
         os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }
-        var out: [(String, [GestureEvent])] = []
+        var out: [(String, DeviceGeometry, [GestureEvent])] = []
         for i in devices.indices {
             let evs = devices[i].engine.reset()
-            if !evs.isEmpty { out.append((devices[i].key, evs)) }
+            if !evs.isEmpty { out.append((devices[i].key, devices[i].engine.geometry, evs)) }
         }
         updateTickTimerLocked()
         return out

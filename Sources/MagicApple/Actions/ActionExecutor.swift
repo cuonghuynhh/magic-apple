@@ -68,9 +68,6 @@ final class ActionExecutor {
     }
 
     func cancelAll() {
-        for (_, s) in scrubs {
-            onCalibrationSignal?("", .scrubEnded(netSteps: s.session.netSteps, at: CACurrentMediaTime()))
-        }
         scrubs.removeAll()
         edgeActive.removeAll()
         KeySynth.releaseAllHeld()

@@ -1,6 +1,7 @@
 import AppKit
 import MagicCore
 import os
+import PrivateBridge
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let logger = Logger(subsystem: "dev.magicapple.MagicApple", category: "app")
@@ -11,9 +12,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let hud = VolumeHUD()
     private var calibrators: [String: Calibrator] = [:]
     private var touchBar: TouchBarController?
-    private var config = AppConfig.default
-    private var thresholds = Thresholds.default
-    private lazy var debug = UserDefaults(suiteName: "dev.magicapple.MagicApple")?.bool(forKey: "debugGestures") ?? false
+    private var statusMenu: StatusMenu?
+    private var btt: BTTWatcher?
+    private var permissionTimer: Timer?
+    private let store = ConfigStore.shared
+    private lazy var defaults = UserDefaults(suiteName: "dev.magicapple.MagicApple")
+    private lazy var debug = defaults?.bool(forKey: "debugGestures") ?? false
+
+    private var gesturesEnabled: Bool {
+        get { defaults?.object(forKey: "gesturesEnabled") as? Bool ?? true }
+        set { defaults?.set(newValue, forKey: "gesturesEnabled") }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if CommandLine.arguments.contains("--show-volume-hud") {
@@ -22,22 +31,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hud.scheduleHide(after: 2.0)
         }
 
-        let executor = ActionExecutor(config: { self.config }, volume: volume, hud: hud)
-        executor.tabStepMM = { _ in self.thresholds[.tabStepMM] }
+        let config = store.config
+        let executor = ActionExecutor(config: { self.store.config }, volume: volume, hud: hud)
+        executor.tabStepMM = { key in self.store.thresholds(for: key)[.tabStepMM] }
         executor.onCalibrationSignal = { [weak self] key, signal in
-            guard let self, self.config.calibrationEnabled else { return }
-            var c = self.calibrators[key] ?? Calibrator(thresholds: self.thresholds)
+            guard let self, self.store.config.calibrationEnabled else { return }
+            var c = self.calibrators[key] ?? Calibrator(thresholds: self.store.thresholds(for: key))
             if c.record(signal) {
                 self.calibrators[key] = c
-                self.thresholds = c.thresholds
+                self.store.setThresholds(c.thresholds, for: key)
                 self.mt?.setThresholds(c.thresholds, for: key)
             }
         }
         self.executor = executor
 
         let mt = MultitouchService(
-            config: { self.config },
-            thresholds: { _ in self.thresholds },
+            config: { self.store.config },
+            thresholds: { key in self.store.thresholds(for: key) },
             onEvents: { key, geo, events in executor.handle(deviceKey: key, geometry: geo, events: events) })
         self.mt = mt
         mt.start()
@@ -52,17 +62,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tap.suppressesSecondaryClick = { [weak self] in self?.mt?.suppressesSecondaryClick() ?? false }
         executor.eventTap = tap
         self.tap = tap
-        if !tap.start() {
-            logger.warning("Event tap not started — Accessibility permission required")
-        }
+        startPermissionsFlow()
 
         let tb = TouchBarController(widgets: config.touchBar)
         if tb.available {
             tb.present()
-            self.touchBar = tb
+            touchBar = tb
         } else {
             logger.notice("Touch Bar unavailable on this machine")
         }
+
+        let btt = BTTWatcher()
+        btt.onChange = { _ in }
+        self.btt = btt
+
+        statusMenu = makeStatusMenu()
 
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
@@ -73,11 +87,104 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
                 self?.touchBar?.refreshAfterWake()
             }
+
+        if store.isFirstRun && !CommandLine.arguments.contains("--no-onboarding") {
+            showOnboardingAlert()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         executor?.cancelAll()
         KeySynth.releaseAllHeld()
+        tap?.releasePointer(replay: false)
+        tap?.stop()
         mt?.stop()
+    }
+
+    // MARK: - permissions
+
+    private func startPermissionsFlow() {
+        if Permissions.trusted {
+            if !(tap?.start() ?? false) {
+                logger.warning("Event tap not started — Accessibility permission required")
+            }
+            return
+        }
+        Permissions.prompt()
+        let timer = Timer(timeInterval: 2.0, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            guard Permissions.trusted else { return }
+            timer.invalidate()
+            self.permissionTimer = nil
+            if !(self.tap?.start() ?? false) {
+                self.logger.warning("Event tap start failed after permission granted")
+            }
+        }
+        permissionTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    // MARK: - status menu
+
+    private func makeStatusMenu() -> StatusMenu {
+        let menu = StatusMenu()
+        menu.warnings = { [weak self] in
+            var w: [String] = []
+            if self?.btt?.isRunning == true { w.append("BetterTouchTool đang chạy — hãy thoát nó") }
+            if !Permissions.trusted { w.append("Cần quyền Accessibility") }
+            if !PBMultitouchAvailable() { w.append("Không tải được MultitouchSupport") }
+            return w
+        }
+        menu.gesturesEnabled = { [weak self] in self?.gesturesEnabled ?? true }
+        menu.calibrationEnabled = { [weak self] in self?.store.config.calibrationEnabled ?? true }
+        menu.launchAtLoginEnabled = { LaunchAtLogin.enabled }
+        menu.onToggleGestures = { [weak self] on in self?.setGesturesEnabled(on) }
+        menu.onShowTouchBar = { [weak self] in self?.touchBar?.present() }
+        menu.onToggleCalibration = { [weak self] on in
+            self?.store.setCalibrationEnabled(on)
+        }
+        menu.onResetCalibration = { [weak self] in
+            guard let self else { return }
+            self.store.resetCalibration()
+            self.calibrators.removeAll()
+            self.mt?.deviceKeys.forEach { self.mt?.setThresholds(.default, for: $0) }
+        }
+        menu.onToggleLaunchAtLogin = { on in LaunchAtLogin.set(on) }
+        menu.onOpenConfigDir = { [weak self] in
+            guard let self else { return }
+            NSWorkspace.shared.open(self.store.directory)
+        }
+        return menu
+    }
+
+    private func setGesturesEnabled(_ on: Bool) {
+        gesturesEnabled = on
+        guard !on else {
+            tap?.enabled = true
+            return
+        }
+        if let mt {
+            for (key, geo, events) in mt.resetAllDetailed() {
+                executor?.handle(deviceKey: key, geometry: geo, events: events)
+            }
+        }
+        executor?.cancelAll()
+        tap?.enabled = false
+    }
+
+    // MARK: - onboarding
+
+    private func showOnboardingAlert() {
+        let alert = NSAlert()
+        alert.messageText = "MagicApple"
+        alert.informativeText = """
+        Để MagicApple hoạt động:
+
+        1. Cấp quyền Accessibility khi được hỏi.
+        2. System Settings → Trackpad → More Gestures → "Swipe between full-screen applications" → chọn "Swipe Left or Right with Four Fingers".
+        3. Nếu đang dùng BetterTouchTool, hãy thoát nó.
+        """
+        alert.alertStyle = .informational
+        alert.runModal()
     }
 }

@@ -9,7 +9,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var tap: EventTapService?
     private var executor: ActionExecutor?
     private let volume = VolumeController()
-    private let hud = VolumeHUD()
     private var calibrators: [String: Calibrator] = [:]
     private var touchBar: TouchBarController?
     private var statusMenu: StatusMenu?
@@ -25,14 +24,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if CommandLine.arguments.contains("--show-volume-hud") {
-            hud.show(level: 0.5)
-            hud.dumpPNG(URL(fileURLWithPath: "/tmp/hud.png"))
-            hud.scheduleHide(after: 2.0)
-        }
-
         let config = store.config
-        let executor = ActionExecutor(config: { self.store.config }, volume: volume, hud: hud)
+        let executor = ActionExecutor(config: { self.store.config }, volume: volume)
         executor.tabStepMM = { key in self.store.thresholds(for: key)[.tabStepMM] }
         executor.onCalibrationSignal = { [weak self] key, signal in
             guard let self, self.store.config.calibrationEnabled else { return }
@@ -48,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let mt = MultitouchService(
             config: { self.store.config },
             thresholds: { key in self.store.thresholds(for: key) },
-            onEvents: { key, geo, events in executor.handle(deviceKey: key, geometry: geo, events: events) })
+            onEvents: { key, geo, events, off in executor.handle(deviceKey: key, geometry: geo, events: events, mtOffset: off) })
         self.mt = mt
         mt.start()
         if debug { logger.notice("devices: \(mt.deviceSummaries.joined(separator: "; "), privacy: .public)") }

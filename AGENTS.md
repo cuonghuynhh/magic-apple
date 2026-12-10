@@ -53,8 +53,8 @@ signing with a warning. `make-signing-cert.sh` prints the manual
 ## Debug flags
 
 - `defaults write dev.magicapple.MagicApple.prefs debugGestures -bool YES` — device enumeration, DFR symbol resolution, frame-rate-while-touching logs (subsystem `dev.magicapple.MagicApple`, `log show/stream`). NOTE: the suite is `.prefs` — `UserDefaults(suiteName: bundleID)` is invalid for bundled apps.
-- `--show-volume-hud` — renders HUD at 50% for 2 s and dumps `/tmp/hud.png`.
 - `--touchbar-cycle` — presents the Touch Bar, minimizes at +2 s, re-presents at +3.5 s (verify with `screencapture -b`).
+- Volume gesture stats: one `.notice` line per edge-slide gesture end (`vol gesture: frames=… sets=… setMean=… setMax=… maxLatency=…`).
 - `--no-onboarding` — skips the first-run NSAlert.
 - `TOUCHBAR_PLACEMENT=0|1` env — use `presentSystemModalTouchBar:placement:systemTrayItemIdentifier:` instead of the 2-arg selector.
 

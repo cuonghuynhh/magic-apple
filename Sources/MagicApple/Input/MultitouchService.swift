@@ -20,7 +20,7 @@ final class MultitouchService {
     private var devices: [Dev] = []
     private let config: () -> AppConfig
     private let thresholdsFor: (String) -> Thresholds
-    private let onEvents: (_ deviceKey: String, _ geometry: DeviceGeometry, _ events: [GestureEvent]) -> Void
+    private let onEvents: (_ deviceKey: String, _ geometry: DeviceGeometry, _ events: [GestureEvent], _ mtOffset: Double) -> Void
     private let lock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
     private let logger = Logger(subsystem: "dev.magicapple.MagicApple", category: "multitouch")
     private let debug = UserDefaults(suiteName: "dev.magicapple.MagicApple.prefs")?.bool(forKey: "debugGestures") ?? false
@@ -44,7 +44,7 @@ final class MultitouchService {
     }
 
     init(config: @escaping () -> AppConfig, thresholds: @escaping (String) -> Thresholds,
-         onEvents: @escaping (String, DeviceGeometry, [GestureEvent]) -> Void) {
+         onEvents: @escaping (String, DeviceGeometry, [GestureEvent], Double) -> Void) {
         self.config = config
         self.thresholdsFor = thresholds
         self.onEvents = onEvents
@@ -64,7 +64,7 @@ final class MultitouchService {
             forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
                 for (key, geo, events) in self.resetAllDetailed() {
-                    self.onEvents(key, geo, events)
+                    self.onEvents(key, geo, events, 0)
                 }
             })
     }
@@ -95,7 +95,7 @@ final class MultitouchService {
         }
         devices.removeAll()
         os_unfair_lock_unlock(lock)
-        for (key, geo, evs) in out { onEvents(key, geo, evs) }
+        for (key, geo, evs) in out { onEvents(key, geo, evs, 0) }
         for d in devs { PBDeviceStop(d.device) }
         enumerateDevices()
     }
@@ -217,7 +217,8 @@ final class MultitouchService {
         if !events.isEmpty {
             if debug { logger.debug("\(dev.key, privacy: .public): \(String(describing: events), privacy: .public)") }
             let geometry = dev.engine.geometry
-            DispatchQueue.main.async { self.onEvents(dev.key, geometry, events) }
+            let mtOffset = dev.mtOffset
+            DispatchQueue.main.async { self.onEvents(dev.key, geometry, events, mtOffset) }
         }
     }
 
@@ -252,8 +253,11 @@ final class MultitouchService {
         }
         updateTickTimerLocked()
         os_unfair_lock_unlock(lock)
+        var offsets: [String: Double] = [:]
+        for i in devices.indices { offsets[devices[i].key] = devices[i].mtOffset }
         for (key, geo, evs) in out {
-            DispatchQueue.main.async { self.onEvents(key, geo, evs) }
+            let off = offsets[key] ?? 0
+            DispatchQueue.main.async { self.onEvents(key, geo, evs, off) }
         }
     }
 

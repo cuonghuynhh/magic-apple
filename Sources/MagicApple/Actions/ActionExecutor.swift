@@ -1,24 +1,28 @@
 import AppKit
 import MagicCore
+import os
 
 final class ActionExecutor {
     private let config: () -> AppConfig
     private let volume: VolumeController
-    private let hud: VolumeHUD
     var eventTap: EventTapService?
     var tabStepMM: (String) -> Double = { _ in Thresholds.default[.tabStepMM] }
     var onCalibrationSignal: ((String, CalibrationSignal) -> Void)?
 
     private var scrubs: [String: (session: TabScrubSession, geometry: DeviceGeometry)] = [:]
-    private var edgeActive: Set<String> = []
+    private var volTarget: [String: Double] = [:]
+    private var volFrames = 0
+    private var volMaxLatency = 0.0
+    private let logger = Logger(subsystem: "dev.magicapple.MagicApple", category: "volume")
+    private lazy var debug = UserDefaults(suiteName: "dev.magicapple.MagicApple.prefs")?.bool(forKey: "debugGestures") ?? false
 
-    init(config: @escaping () -> AppConfig, volume: VolumeController, hud: VolumeHUD) {
+    init(config: @escaping () -> AppConfig, volume: VolumeController) {
         self.config = config
         self.volume = volume
-        self.hud = hud
     }
 
-    func handle(deviceKey: String, geometry: DeviceGeometry, events: [GestureEvent]) {
+    /// `mtOffset` converts sample timestamps (MT clock) to CACurrentMediaTime.
+    func handle(deviceKey: String, geometry: DeviceGeometry, events: [GestureEvent], mtOffset: Double = 0) {
         for e in events {
             switch e {
             case .discrete(let trig):
@@ -28,21 +32,27 @@ final class ActionExecutor {
                 onCalibrationSignal?(deviceKey, .nearMiss(trig, key, at: CACurrentMediaTime()))
             case .continuousBegan(let trig):
                 if actions(for: trig).contains(.volumeSlider) {
-                    if volume.isMuted { volume.unmute() }
-                    edgeActive.insert(deviceKey)
-                    hud.show(level: volume.volume)
+                    if let v = volume.beginGesture() {
+                        volTarget[deviceKey] = v
+                        volFrames = 0
+                        volMaxLatency = 0
+                    }
                 }
                 if actions(for: trig).contains(.tabScrub) {
                     scrubs[deviceKey] = (TabScrubSession(geometry: geometry, stepMM: tabStepMM(deviceKey)), geometry)
                     KeySynth.holdModifier(.control)
                 }
             case .continuousChanged(let trig, let sample):
-                if actions(for: trig).contains(.volumeSlider) {
-                    let cur = volume.volume ?? 0
-                    let v = VolumeMath.apply(current: cur, deltaYMM: sample.deltaMM.y,
-                                             heightMM: geometry.heightMM)
-                    volume.set(v)
-                    hud.show(level: volume.volume)
+                if actions(for: trig).contains(.volumeSlider), let t = volTarget[deviceKey] {
+                    let next = VolumeMath.apply(current: t, deltaYMM: sample.deltaMM.y,
+                                                heightMM: geometry.heightMM)
+                    volTarget[deviceKey] = next
+                    volume.setVolume(next)
+                    if debug {
+                        volFrames += 1
+                        let lat = CACurrentMediaTime() - (sample.timestamp - mtOffset)
+                        volMaxLatency = max(volMaxLatency, lat)
+                    }
                 }
                 if var s = scrubs[deviceKey] {
                     let steps = s.session.feed(sample)
@@ -52,8 +62,12 @@ final class ActionExecutor {
                     scrubs[deviceKey] = s
                 }
             case .continuousEnded(let trig):
-                if actions(for: trig).contains(.volumeSlider), edgeActive.remove(deviceKey) != nil {
-                    hud.scheduleHide()
+                if actions(for: trig).contains(.volumeSlider), volTarget.removeValue(forKey: deviceKey) != nil {
+                    volume.endGesture()
+                    if debug {
+                        let (sets, mean, max) = volume.setStats()
+                        logger.notice("vol gesture: frames=\(self.volFrames) sets=\(sets) setMean=\(mean, format: .fixed(precision: 2))ms setMax=\(max, format: .fixed(precision: 2))ms maxLatency=\(self.volMaxLatency * 1000, format: .fixed(precision: 2))ms")
+                    }
                 }
                 if actions(for: trig).contains(.tabScrub), let s = scrubs.removeValue(forKey: deviceKey) {
                     KeySynth.releaseAllHeld()
@@ -69,7 +83,8 @@ final class ActionExecutor {
 
     func cancelAll() {
         scrubs.removeAll()
-        edgeActive.removeAll()
+        for key in volTarget.keys { volTarget.removeValue(forKey: key) }
+        volume.endGesture()
         KeySynth.releaseAllHeld()
     }
 

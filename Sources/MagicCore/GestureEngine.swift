@@ -34,7 +34,7 @@ public final class GestureEngine {
     public var enabled: Set<Trigger>
     public private(set) var touchCount = 0
 
-    private let geometry: DeviceGeometry
+    public let geometry: DeviceGeometry
 
     private struct TouchState {
         var downT: Double

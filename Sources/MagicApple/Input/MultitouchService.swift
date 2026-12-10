@@ -1,0 +1,277 @@
+import AppKit
+import CoreGraphics
+import IOKit
+import MagicCore
+import os
+import PrivateBridge
+
+final class MultitouchService {
+    private struct Dev {
+        let key: String
+        let device: UnsafeMutableRawPointer
+        var engine: GestureEngine
+        var mtOffset = 0.0          // mtTimestamp - CACurrentMediaTime at last frame
+        var lastFrameMediaT = 0.0
+        var badFrameLogged = false
+        var touchFrames = 0
+        var fpsWindowT = 0.0
+    }
+
+    private var devices: [Dev] = []
+    private let config: () -> AppConfig
+    private let thresholdsFor: (String) -> Thresholds
+    private let onEvents: (_ deviceKey: String, _ geometry: DeviceGeometry, _ events: [GestureEvent]) -> Void
+    private let lock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
+    private let logger = Logger(subsystem: "dev.magicapple.MagicApple", category: "multitouch")
+    private let debug = UserDefaults(suiteName: "dev.magicapple.MagicApple")?.bool(forKey: "debugGestures") ?? false
+    private var tickTimer: DispatchSourceTimer?
+    private var wakeObservers: [NSObjectProtocol] = []
+    private var ioPort: IONotificationPortRef?
+    private var ioIterators: [io_iterator_t] = []
+    private var restartWork: DispatchWorkItem?
+
+    var deviceSummaries: [String] {
+        os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }
+        return devices.map {
+            let g = $0.engine.geometry
+            return "\($0.key == "builtin" ? "Built-in" : "External") \(Int(g.widthMM))×\(Int(g.heightMM))mm"
+        }
+    }
+
+    init(config: @escaping () -> AppConfig, thresholds: @escaping (String) -> Thresholds,
+         onEvents: @escaping (String, DeviceGeometry, [GestureEvent]) -> Void) {
+        self.config = config
+        self.thresholdsFor = thresholds
+        self.onEvents = onEvents
+        lock.initialize(to: os_unfair_lock())
+    }
+
+    func start() {
+        guard PBMultitouchAvailable() else {
+            logger.error("MultitouchSupport unavailable")
+            return
+        }
+        enumerateDevices()
+        // watchHotPlug()
+        wakeObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.restart() })
+        wakeObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                for (key, events) in self.resetAll() {
+                    self.onEvents(key, DeviceGeometry(widthMM: 0, heightMM: 0), events)
+                }
+            })
+    }
+
+    func stop() {
+        for o in wakeObservers { NSWorkspace.shared.notificationCenter.removeObserver(o) }
+        wakeObservers.removeAll()
+        stopTickTimer()
+        restartWork?.cancel()
+        if let p = ioPort { IONotificationPortDestroy(p); ioPort = nil }
+        for it in ioIterators { IOObjectRelease(it) }
+        ioIterators.removeAll()
+        os_unfair_lock_lock(lock)
+        let devs = devices
+        devices.removeAll()
+        os_unfair_lock_unlock(lock)
+        for d in devs { PBDeviceStop(d.device) }
+    }
+
+    func restart() {
+        os_unfair_lock_lock(lock)
+        let devs = devices
+        devices.removeAll()
+        os_unfair_lock_unlock(lock)
+        for d in devs { PBDeviceStop(d.device) }
+        enumerateDevices()
+    }
+
+    func consumeClick() -> Trigger? {
+        os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }
+        for i in devices.indices {
+            if let t = devices[i].engine.consumeClick() { return t }
+        }
+        return nil
+    }
+
+    func resetAll() -> [(String, [GestureEvent])] {
+        os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }
+        var out: [(String, [GestureEvent])] = []
+        for i in devices.indices {
+            let evs = devices[i].engine.reset()
+            if !evs.isEmpty { out.append((devices[i].key, evs)) }
+        }
+        updateTickTimerLocked()
+        return out
+    }
+
+    func suppressesSecondaryClick() -> Bool {
+        os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }
+        let now = CACurrentMediaTime()
+        for d in devices {
+            if d.engine.suppressesSecondaryClick(at: now + d.mtOffset) { return true }
+        }
+        return false
+    }
+
+    func setThresholds(_ t: Thresholds, for deviceKey: String) {
+        os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }
+        for i in devices.indices where devices[i].key == deviceKey {
+            devices[i].engine.thresholds = t
+        }
+    }
+
+    // MARK: - devices
+
+    private func enumerateDevices() {
+        guard let cf = PBCopyDevices()?.takeRetainedValue() else { return }
+        for i in 0..<CFArrayGetCount(cf) {
+            guard let raw = CFArrayGetValueAtIndex(cf, i) else { continue }
+            let device = UnsafeMutableRawPointer(mutating: raw)
+            var w = 0.0, h = 0.0
+            guard PBDeviceGetSizeMM(device, &w, &h) else { continue }
+            let builtin = PBDeviceIsBuiltIn(device)
+            if h < 30 { continue }               // Touch Bar digitizer etc, not a trackpad
+            if !builtin && w <= h { continue }   // Magic Mouse surface is taller than wide
+            var key = builtin ? "builtin" : "ext-\(PBDeviceGetID(device))"
+            var n = 2
+            while devices.contains(where: { $0.key == key }) { key += "-\(n)"; n += 1 }
+            let geometry = DeviceGeometry(widthMM: w, heightMM: h)
+            let enabled = Set(config().bindings.filter(\.enabled).map(\.trigger))
+            let engine = GestureEngine(geometry: geometry, thresholds: thresholdsFor(key), enabled: enabled)
+            os_unfair_lock_lock(lock)
+            devices.append(Dev(key: key, device: device, engine: engine))
+            os_unfair_lock_unlock(lock)
+            if debug {
+                logger.notice("device \(key, privacy: .public): family=\(PBDeviceGetFamilyID(device)) builtin=\(builtin) \(w, format: .fixed(precision: 0))×\(h, format: .fixed(precision: 0))mm")
+            }
+            let ctx = Unmanaged.passUnretained(self).toOpaque()
+            PBDeviceStart(device, { dev, touches, count, timestamp, ctx in
+                guard let ctx else { return }
+                Unmanaged<MultitouchService>.fromOpaque(ctx).takeUnretainedValue()
+                    .frame(device: dev, touches: touches, count: Int(count), timestamp: timestamp)
+            }, ctx)
+        }
+    }
+
+    private func frame(device: UnsafeMutableRawPointer?, touches: UnsafePointer<PBTouch>?, count: Int, timestamp: Double) {
+        let now = CACurrentMediaTime()
+        os_unfair_lock_lock(lock)
+        guard let idx = devices.firstIndex(where: { $0.device == device }) else { os_unfair_lock_unlock(lock); return }
+        var dev = devices[idx]
+        dev.mtOffset = timestamp - now
+        dev.lastFrameMediaT = now
+
+        var pts: [Touch] = []
+        var sane = true
+        if let touches {
+            for i in 0..<count {
+                let t = touches[i]
+                if t.x < -0.1 || t.x > 1.1 || t.y < -0.1 || t.y > 1.1 { sane = false; break }
+                pts.append(Touch(id: t.id, x: Double(t.x), y: Double(t.y)))
+            }
+        }
+        if !sane {
+            if !dev.badFrameLogged && debug {
+                dev.badFrameLogged = true
+                logger.notice("\(dev.key, privacy: .public): dropping frame with out-of-range coordinates")
+            }
+            devices[idx] = dev
+            os_unfair_lock_unlock(lock)
+            return
+        }
+
+        // frame-rate logging while touching
+        if !pts.isEmpty {
+            dev.touchFrames += 1
+            if dev.fpsWindowT == 0 { dev.fpsWindowT = now; dev.touchFrames = 1 }
+            if now - dev.fpsWindowT >= 1 {
+                if debug { logger.debug("\(dev.key, privacy: .public): \(dev.touchFrames) frames/s while touching") }
+                dev.fpsWindowT = now
+                dev.touchFrames = 0
+            }
+        } else {
+            dev.fpsWindowT = 0
+        }
+
+        let events = dev.engine.process(TouchFrame(timestamp: timestamp, touches: pts))
+        devices[idx] = dev
+        updateTickTimerLocked()
+        os_unfair_lock_unlock(lock)
+
+        if !events.isEmpty {
+            if debug { logger.debug("\(dev.key, privacy: .public): \(String(describing: events), privacy: .public)") }
+            let geometry = dev.engine.geometry
+            DispatchQueue.main.async { self.onEvents(dev.key, geometry, events) }
+        }
+    }
+
+    // MARK: - tick driver
+
+    private func updateTickTimerLocked() {
+        let needs = devices.contains { $0.engine.needsTicks }
+        if needs && tickTimer == nil {
+            let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInteractive))
+            timer.schedule(deadline: .now() + 0.033, repeating: 0.033)
+            timer.setEventHandler { [weak self] in self?.fireTicks() }
+            tickTimer = timer
+            timer.resume()
+        } else if !needs {
+            stopTickTimer()
+        }
+    }
+
+    private func stopTickTimer() {
+        tickTimer?.cancel()
+        tickTimer = nil
+    }
+
+    private func fireTicks() {
+        let now = CACurrentMediaTime()
+        os_unfair_lock_lock(lock)
+        var out: [(String, DeviceGeometry, [GestureEvent])] = []
+        for i in devices.indices {
+            guard devices[i].engine.needsTicks, now - devices[i].lastFrameMediaT > 0.030 else { continue }
+            let evs = devices[i].engine.tick(at: now + devices[i].mtOffset)
+            if !evs.isEmpty { out.append((devices[i].key, devices[i].engine.geometry, evs)) }
+        }
+        updateTickTimerLocked()
+        os_unfair_lock_unlock(lock)
+        for (key, geo, evs) in out {
+            DispatchQueue.main.async { self.onEvents(key, geo, evs) }
+        }
+    }
+
+    // MARK: - hot plug
+
+    private func watchHotPlug() {
+        let port = IONotificationPortCreate(kIOMainPortDefault)
+        ioPort = port
+        guard let rlSrc = IONotificationPortGetRunLoopSource(port)?.takeRetainedValue() else { return }
+        CFRunLoopAddSource(CFRunLoopGetMain(), rlSrc, .defaultMode)
+
+        let ctx = Unmanaged.passUnretained(self).toOpaque()
+        for name in ["IOServiceFirstMatchNotification", "IOTerminatedNotification"] {
+            let notif = name.withCString { strdup($0)! }
+            var iter: io_iterator_t = 0
+            IOServiceAddMatchingNotification(port, notif, IOServiceMatching("AppleMultitouchDevice"), { ctx, _ in
+                guard let ctx else { return }
+                Unmanaged<MultitouchService>.fromOpaque(ctx).takeUnretainedValue().scheduleRestart()
+            }, ctx, &iter)
+            // drain existing
+            while IOIteratorNext(iter) != 0 {}
+            ioIterators.append(iter)
+        }
+    }
+
+    private func scheduleRestart() {
+        DispatchQueue.main.async { [weak self] in
+            self?.restartWork?.cancel()
+            let work = DispatchWorkItem { self?.restart() }
+            self?.restartWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+        }
+    }
+}

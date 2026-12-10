@@ -52,7 +52,7 @@ final class MultitouchService {
             return
         }
         enumerateDevices()
-        // watchHotPlug()
+        watchHotPlug()
         wakeObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.restart() })
         wakeObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
@@ -81,9 +81,16 @@ final class MultitouchService {
 
     func restart() {
         os_unfair_lock_lock(lock)
-        let devs = devices
+        var out: [(String, DeviceGeometry, [GestureEvent])] = []
+        var devs: [Dev] = []
+        for i in devices.indices {
+            let evs = devices[i].engine.reset()
+            if !evs.isEmpty { out.append((devices[i].key, devices[i].engine.geometry, evs)) }
+            devs.append(devices[i])
+        }
         devices.removeAll()
         os_unfair_lock_unlock(lock)
+        for (key, geo, evs) in out { onEvents(key, geo, evs) }
         for d in devs { PBDeviceStop(d.device) }
         enumerateDevices()
     }
@@ -165,6 +172,7 @@ final class MultitouchService {
         dev.lastFrameMediaT = now
 
         var pts: [Touch] = []
+        pts.reserveCapacity(count)
         var sane = true
         if let touches {
             for i in 0..<count {
@@ -253,15 +261,15 @@ final class MultitouchService {
         CFRunLoopAddSource(CFRunLoopGetMain(), rlSrc, .defaultMode)
 
         let ctx = Unmanaged.passUnretained(self).toOpaque()
-        for name in ["IOServiceFirstMatchNotification", "IOTerminatedNotification"] {
-            let notif = name.withCString { strdup($0)! }
+        for name in [kIOFirstMatchNotification, kIOTerminatedNotification] {
+            let type = (name as String)
             var iter: io_iterator_t = 0
-            IOServiceAddMatchingNotification(port, notif, IOServiceMatching("AppleMultitouchDevice"), { ctx, _ in
+            IOServiceAddMatchingNotification(port, type, IOServiceMatching("AppleMultitouchDevice"), { ctx, iter in
+                while case let o = IOIteratorNext(iter), o != 0 { IOObjectRelease(o) }
                 guard let ctx else { return }
                 Unmanaged<MultitouchService>.fromOpaque(ctx).takeUnretainedValue().scheduleRestart()
             }, ctx, &iter)
-            // drain existing
-            while IOIteratorNext(iter) != 0 {}
+            while case let o = IOIteratorNext(iter), o != 0 { IOObjectRelease(o) }
             ioIterators.append(iter)
         }
     }

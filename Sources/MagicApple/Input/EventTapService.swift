@@ -13,6 +13,8 @@ final class EventTapService {
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var pointerHeld = false
+    private var frozenPoint = CGPoint.zero
+    private var holdSafety: DispatchWorkItem?
     private var swallowingLeftUp = false
     private var swallowingRightUp = false
     private let logger = Logger(subsystem: "dev.magicapple.MagicApple", category: "eventtap")
@@ -33,7 +35,7 @@ final class EventTapService {
         guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
                                            options: .defaultTap, eventsOfInterest: mask,
                                            callback: { _, type, event, refcon -> Unmanaged<CGEvent>? in
-            guard let refcon else { return Unmanaged.passRetained(event) }
+            guard let refcon else { return Unmanaged.passUnretained(event) }
             return Unmanaged<EventTapService>.fromOpaque(refcon).takeUnretainedValue()
                 .handle(type: type, event: event)
         }, userInfo: ctx) else {
@@ -55,14 +57,26 @@ final class EventTapService {
     }
 
     func holdPointer() {
+        guard !pointerHeld else { return }
         CGAssociateMouseAndMouseCursorPosition(0)
+        frozenPoint = CGEvent(source: nil)?.location ?? NSEvent.mouseLocation
         pointerDelta = (0, 0)
         pointerHeld = true
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.pointerHeld else { return }
+            self.logger.warning("pointer held >1s without release — auto-releasing")
+            self.releasePointer(replay: true)
+        }
+        holdSafety?.cancel()
+        holdSafety = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
     }
 
     func releasePointer(replay: Bool) {
         guard pointerHeld else { return }
         pointerHeld = false
+        holdSafety?.cancel()
+        holdSafety = nil
         CGAssociateMouseAndMouseCursorPosition(1)
         guard replay, pointerDelta != (0, 0) else {
             pointerDelta = (0, 0)
@@ -83,9 +97,9 @@ final class EventTapService {
     private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let t = tap { CGEvent.tapEnable(tap: t, enable: true) }
-            return Unmanaged.passRetained(event)
+            return Unmanaged.passUnretained(event)
         }
-        guard enabled else { return Unmanaged.passRetained(event) }
+        guard enabled else { return Unmanaged.passUnretained(event) }
 
         switch type {
         case .leftMouseDown:
@@ -107,10 +121,14 @@ final class EventTapService {
             if pointerHeld {
                 pointerDelta.dx += event.getDoubleValueField(.mouseEventDeltaX)
                 pointerDelta.dy += event.getDoubleValueField(.mouseEventDeltaY)
+                if event.location != frozenPoint {
+                    CGWarpMouseCursorPosition(frozenPoint)
+                    event.location = frozenPoint
+                }
             }
         default:
             break
         }
-        return Unmanaged.passRetained(event)
+        return Unmanaged.passUnretained(event)
     }
 }

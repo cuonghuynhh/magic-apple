@@ -1,0 +1,224 @@
+import Testing
+@testable import MagicCore
+
+private let geo = DeviceGeometry(widthMM: 160, heightMM: 115)
+
+// Builds touch frames at 8 ms intervals; finger positions are in millimetres
+// and converted to normalized coordinates using `geo`.
+private final class Script {
+    private var t = 0.0
+    private var touches: [Int32: (x: Double, y: Double)] = [:]
+    private(set) var frames: [TouchFrame] = []
+
+    private func emit(_ dt: Double = 0.008) {
+        t += dt
+        frames.append(TouchFrame(timestamp: t, touches: touches.map {
+            Touch(id: $0.key, x: $0.value.x / geo.widthMM, y: $0.value.y / geo.heightMM)
+        }))
+    }
+
+    func down(_ id: Int32, x: Double, y: Double, dt: Double = 0.008) {
+        touches[id] = (x, y); emit(dt)
+    }
+    func up(_ id: Int32, dt: Double = 0.008) {
+        touches[id] = nil; emit(dt)
+    }
+    func move(_ ids: [Int32], dx: Double, dy: Double, over dur: Double) {
+        let steps = max(1, Int(dur / 0.008))
+        for _ in 0..<steps {
+            for id in ids {
+                guard var p = touches[id] else { continue }
+                p.x += dx / Double(steps); p.y += dy / Double(steps)
+                touches[id] = p
+            }
+            emit()
+        }
+    }
+    func move(_ id: Int32, dx: Double, dy: Double, over dur: Double) { move([id], dx: dx, dy: dy, over: dur) }
+    func wait(_ dur: Double) {
+        for _ in 0..<max(1, Int(dur / 0.008)) { emit() }
+    }
+}
+
+private func makeEngine(enabled: Set<Trigger>? = nil) -> GestureEngine {
+    GestureEngine(geometry: geo, thresholds: .default,
+                  enabled: enabled ?? Set(AppConfig.default.bindings.map(\.trigger)))
+}
+
+private func run(_ e: GestureEngine, _ s: Script) -> [GestureEvent] {
+    s.frames.flatMap { e.process($0) }
+}
+
+private func tapScript(duration waitTime: Double = 0.04) -> Script {
+    let s = Script()
+    s.down(1, x: 60, y: 50); s.down(2, x: 80, y: 50); s.down(3, x: 100, y: 50)
+    s.wait(waitTime)
+    s.up(1); s.up(2); s.up(3)
+    return s
+}
+
+@Test func threeFingerTapFires() {
+    #expect(run(makeEngine(), tapScript()) == [.discrete(.tap(fingers: 3))])
+}
+
+@Test func threeFingerSlowTapIsNearMiss() {
+    #expect(run(makeEngine(), tapScript(duration: 0.21)) == [.nearMiss(.tap(fingers: 3), .tapMaxDuration)])
+}
+
+@Test func tipTapLeftAndRight() {
+    let s = Script()
+    s.down(1, x: 80, y: 50)
+    s.wait(0.15)
+    s.down(2, x: 60, y: 50)
+    s.wait(0.05)
+    s.up(2)
+    s.wait(0.05)
+    s.down(3, x: 100, y: 50)
+    s.wait(0.05)
+    s.up(3)
+    s.up(1)
+    #expect(run(makeEngine(), s) == [.discrete(.tipTap(side: .left)), .discrete(.tipTap(side: .right))])
+}
+
+@Test func twoFingerSimultaneousTapIsNotTipTap() {
+    let s = Script()
+    s.down(1, x: 80, y: 50); s.down(2, x: 60, y: 50)
+    s.wait(0.05)
+    s.up(1); s.up(2)
+    #expect(run(makeEngine(), s).isEmpty)
+}
+
+@Test func threeFingerSwipeDownFiresOnce() {
+    let s = Script()
+    s.down(1, x: 60, y: 80); s.down(2, x: 80, y: 80); s.down(3, x: 100, y: 80)
+    s.move([1, 2, 3], dx: 0, dy: -30, over: 0.3)
+    s.up(1); s.up(2); s.up(3)
+    let events = run(makeEngine(), s)
+    #expect(events == [.discrete(.swipe(fingers: 3, direction: .down))])
+}
+
+@Test func threeFingerSwipeUpIgnored() {
+    let s = Script()
+    s.down(1, x: 60, y: 30); s.down(2, x: 80, y: 30); s.down(3, x: 100, y: 30)
+    s.move([1, 2, 3], dx: 0, dy: 30, over: 0.3)
+    s.up(1); s.up(2); s.up(3)
+    #expect(run(makeEngine(), s).isEmpty)
+}
+
+@Test func threeFingerHorizontalDragStreams() {
+    let s = Script()
+    s.down(1, x: 50, y: 50); s.down(2, x: 70, y: 50); s.down(3, x: 90, y: 50)
+    s.move([1, 2, 3], dx: 40, dy: 0, over: 0.4)
+    s.up(1); s.up(2); s.up(3)
+    let events = run(makeEngine(), s)
+    #expect(events.first == .continuousBegan(.horizontalDrag(fingers: 3)))
+    #expect(events.last == .continuousEnded(.horizontalDrag(fingers: 3)))
+    let deltas = events.compactMap { e -> Double? in
+        guard case .continuousChanged(_, let sample) = e else { return nil }
+        return sample.deltaMM.x
+    }
+    #expect(!deltas.isEmpty)
+    #expect(abs(deltas.reduce(0, +) - 36) <= 1)
+}
+
+@Test func edgeVerticalClaims() {
+    let s = Script()
+    s.down(1, x: 5, y: 40)
+    s.move(1, dx: 0, dy: 30, over: 0.3)
+    s.up(1)
+    let events = run(makeEngine(), s)
+    #expect(events.first == .holdPointer)
+    #expect(events.count >= 3)
+    #expect(events[1] == .continuousBegan(.edgeSlide(edge: .left, fingers: 1)))
+    let dySum = events.compactMap { e -> Double? in
+        guard case .continuousChanged(_, let sample) = e else { return nil }
+        return sample.deltaMM.y
+    }.reduce(0, +)
+    #expect(abs(dySum - 30) <= Thresholds.default[.directionLockMM])
+    #expect(events.suffix(2) == [.continuousEnded(.edgeSlide(edge: .left, fingers: 1)), .releasePointer(replay: false)])
+}
+
+@Test func edgeHorizontalReleasesWithReplay() {
+    let s = Script()
+    s.down(1, x: 5, y: 50)
+    s.move(1, dx: 20, dy: 0, over: 0.2)
+    s.up(1)
+    let events = run(makeEngine(), s)
+    #expect(events == [.holdPointer, .releasePointer(replay: true)])
+}
+
+@Test func edgeRestTimeoutReleases() {
+    let s = Script()
+    s.down(1, x: 5, y: 50)
+    s.wait(0.4)
+    s.up(1)
+    let events = run(makeEngine(), s)
+    #expect(events == [.holdPointer, .releasePointer(replay: true)])
+}
+
+@Test func outsideEdgeNoHold() {
+    let s = Script()
+    s.down(1, x: 40, y: 50)
+    s.move(1, dx: 10, dy: 0, over: 0.1)
+    s.up(1)
+    #expect(run(makeEngine(), s).isEmpty)
+}
+
+@Test func fourFingerClickConsumed() {
+    let e = makeEngine()
+    let s = Script()
+    s.down(1, x: 50, y: 50); s.down(2, x: 70, y: 50); s.down(3, x: 90, y: 50); s.down(4, x: 110, y: 50)
+    s.wait(0.05)
+    s.up(1); s.up(2); s.up(3); s.up(4)
+    var events: [GestureEvent] = []
+    for f in s.frames {
+        events += e.process(f)
+        if e.touchCount == 4 {
+            #expect(e.consumeClick() == .click(fingers: 4))
+        }
+    }
+    #expect(events.isEmpty)
+
+    let e2 = makeEngine()
+    let s2 = Script()
+    s2.down(1, x: 50, y: 50); s2.down(2, x: 70, y: 50); s2.down(3, x: 90, y: 50)
+    for f in s2.frames { _ = e2.process(f) }
+    #expect(e2.consumeClick() == nil)
+}
+
+@Test func twoFingerScrollFiresNothing() {
+    let s = Script()
+    s.down(1, x: 70, y: 80); s.down(2, x: 90, y: 80)
+    s.move([1, 2], dx: 0, dy: -30, over: 0.3)
+    s.up(1); s.up(2)
+    #expect(run(makeEngine(), s).isEmpty)
+}
+
+@Test func fourFingerSwipeFiresNothing() {
+    let s = Script()
+    s.down(1, x: 120, y: 50); s.down(2, x: 100, y: 50); s.down(3, x: 80, y: 50); s.down(4, x: 60, y: 50)
+    s.move([1, 2, 3, 4], dx: -40, dy: 0, over: 0.4)
+    s.up(1); s.up(2); s.up(3); s.up(4)
+    #expect(run(makeEngine(), s).isEmpty)
+}
+
+@Test func disabledTriggerNeverEmitted() {
+    var enabled = Set(AppConfig.default.bindings.map(\.trigger))
+    enabled.remove(.tap(fingers: 3))
+    #expect(run(makeEngine(enabled: enabled), tapScript()).isEmpty)
+}
+
+@Test func resetEndsContinuous() {
+    let e = makeEngine()
+    let s = Script()
+    s.down(1, x: 50, y: 50); s.down(2, x: 70, y: 50); s.down(3, x: 90, y: 50)
+    s.move([1, 2, 3], dx: 20, dy: 0, over: 0.2)
+    for f in s.frames { _ = e.process(f) }
+    #expect(e.reset() == [.continuousEnded(.horizontalDrag(fingers: 3))])
+
+    let e2 = makeEngine()
+    let s2 = Script()
+    s2.down(1, x: 5, y: 50)
+    for f in s2.frames { _ = e2.process(f) }
+    #expect(e2.reset() == [.releasePointer(replay: true)])
+}

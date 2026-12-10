@@ -115,8 +115,8 @@ final class EventTapService {
         case .leftMouseDown:
             if let (trig, info) = consumeClick() {
                 swallowingLeftUp = true
-                let fire = info.map { $0.shouldFire(forceRatio: click4ForceRatio()) } ?? true
-                if let info { reportClick4(info, fired: fire) }
+                let (fire, reason) = info.map { $0.evaluate(forceRatio: click4ForceRatio()) } ?? (true, .ok)
+                if let info { reportClick4(info, fired: fire, reason: reason) }
                 if fire {
                     haptic()
                     DispatchQueue.main.async { self.onClickTrigger(trig) }
@@ -151,8 +151,9 @@ final class EventTapService {
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
     }
 
-    private func reportClick4(_ i: GestureEngine.Click4Info, fired: Bool) {
+    private func reportClick4(_ i: GestureEngine.Click4Info, fired: Bool,
+                              reason: GestureEngine.Click4Info.Reason) {
         guard debug else { return }
-        logger.notice("click4: fired=\(fired) settled=\(i.settled) ageMinMs=\(i.ageMin, format: .fixed(precision: 0)) lastChangeMs=\(i.lastChange, format: .fixed(precision: 0)) sizeSum=\(i.sizeSum, format: .fixed(precision: 2)) baseline=\(i.baseline, format: .fixed(precision: 2)) ratio=\(i.ratio, format: .fixed(precision: 2))")
+        logger.notice("click4: fired=\(fired) reason=\(reason.rawValue, privacy: .public) rest=\(i.rest, format: .fixed(precision: 0)) lastLiftMs=\(i.lastLift, format: .fixed(precision: 0)) sizeSum=\(i.sizeSum, format: .fixed(precision: 2)) baseline=\(i.baseline, format: .fixed(precision: 2)) ratio=\(i.ratio, format: .fixed(precision: 2))")
     }
 }

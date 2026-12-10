@@ -48,21 +48,30 @@ public final class GestureEngine {
 
     /// Decision data for a swallowed 4-finger click.
     public struct Click4Info: Equatable {
-        public var settled: Bool
-        public var ageMin: Double       // ms, youngest touch
-        public var lastChange: Double   // ms since last touch down/up
+        public enum Reason: String, Equatable {
+            case ok, recentLift, lightPress
+        }
+        /// ms the 4 fingers have been down (4th touch → click)
+        public var rest: Double
+        /// ms since the last touch-up on this device (large if none)
+        public var lastLift: Double
         public var sizeSum: Double
         public var densitySum: Double
         /// Minimum sizeSum sampled while 4 fingers were down, starting
-        /// 150 ms after the 4th touch landed.
+        /// 40 ms after the 4th touch landed.
         public var baseline: Double
         /// sizeSum / baseline — >1 means the press got firmer than resting.
         public var ratio: Double
 
-        /// Time-settled AND firmer than the resting baseline (forceRatio ≤ 1.0
+        /// Blocks tap-to-click (recent lift) and light presses on a resting
+        /// hand (rest ≥ 250 ms requires ratio ≥ forceRatio; forceRatio ≤ 1.0
         /// disables the force check).
-        public func shouldFire(forceRatio: Double) -> Bool {
-            settled && (forceRatio <= 1.0 || ratio >= forceRatio)
+        public func evaluate(forceRatio: Double) -> (fired: Bool, reason: Reason) {
+            if lastLift < 150 { return (false, .recentLift) }
+            if rest >= 250 && forceRatio > 1.0 && ratio < forceRatio {
+                return (false, .lightPress)
+            }
+            return (true, .ok)
         }
     }
 
@@ -97,7 +106,7 @@ public final class GestureEngine {
     private var clicked = false
     private var lastFrame: TouchFrame?
     private var lastTipTapFireT: Double?
-    private var lastTouchChangeAt = 0.0
+    private var lastLiftAt: Double?
     private var fourDownAt: Double?
     private var clickBaseline = Double.infinity
 
@@ -123,15 +132,13 @@ public final class GestureEngine {
         return t
     }
 
-    /// Whether the 4 touches are settled: all down ≥150 ms and no touch
-    /// down/up on this device in the last 150 ms. Plus telemetry for tuning.
+    /// Telemetry for a 4-finger click: rest duration, time since last lift,
+    /// and the contact-area ratio vs the resting baseline.
     public func fourFingerClickInfo(at t: Double) -> Click4Info {
         let sizeSum = states.values.reduce(0) { $0 + $1.size }
-        let ageMin = states.values.map { t - $0.downT }.min() ?? 0
         return Click4Info(
-            settled: touchCount == 4 && ageMin >= 0.150 && t - lastTouchChangeAt >= 0.150,
-            ageMin: ageMin * 1000,
-            lastChange: (t - lastTouchChangeAt) * 1000,
+            rest: fourDownAt.map { (t - $0) * 1000 } ?? 0,
+            lastLift: lastLiftAt.map { (t - $0) * 1000 } ?? 1e9,
             sizeSum: sizeSum,
             densitySum: states.values.reduce(0) { $0 + $1.density },
             baseline: clickBaseline.isFinite ? clickBaseline : sizeSum,
@@ -180,11 +187,11 @@ public final class GestureEngine {
             }
         }
         let upIDs = Set(states.keys).subtracting(frame.touches.map(\.id))
-        if !newDownIDs.isEmpty || !upIDs.isEmpty { lastTouchChangeAt = now }
+        if !upIDs.isEmpty { lastLiftAt = now }
         touchCount = frame.touches.count
         if touchCount == 4 {
             if fourDownAt == nil { fourDownAt = now; clickBaseline = .infinity }
-            if now - fourDownAt! >= 0.150 {
+            if now - fourDownAt! >= 0.040 {
                 clickBaseline = min(clickBaseline, states.values.reduce(0) { $0 + $1.size })
             }
         } else {

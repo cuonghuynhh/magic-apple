@@ -16,10 +16,12 @@ final class VolumeDriver {
     private static let landTimeout = 0.040
 
     struct Stats { var coarse = 0, fine = 0, reversals = 0, timeouts = 0, catchUpMs = 0.0 }
+    #if DEBUG
     static var lastT = 0.0
     static var finishedCount = 0
     static var totalReversals = 0
     static var totalTimeouts = 0
+    #endif
     /// Debug hook for --volume-bench: stats of the most recently finished gesture.
     static var lastStats = Stats()
 
@@ -66,7 +68,9 @@ final class VolumeDriver {
               let v = Self.read(device: id, addr: &addr) else { return nil }
         target = v
         currentTarget = v
+        #if DEBUG
         Self.lastT = v
+        #endif
         traceT0 = CACurrentMediaTime()
     }
 
@@ -101,7 +105,9 @@ final class VolumeDriver {
         q.async {
             self.target = t
             self.currentTarget = t
+            #if DEBUG
             Self.lastT = t
+            #endif
             self.lastChangeAt = now
             self.guards.feed(deltaY: deltaY)
             self.trace(deltaY == 0 ? "" : String(format: "%.3f", deltaY), t)
@@ -118,7 +124,9 @@ final class VolumeDriver {
             self.guards.end(at: now)
             self.target = t
             self.currentTarget = t
+            #if DEBUG
             Self.lastT = t
+            #endif
             self.lastChangeAt = now
             self.onIdle = onDone
             self.keepAlive = self   // outlive the executor's dict until pacing catches up
@@ -161,7 +169,9 @@ final class VolumeDriver {
             let dir = dv > 0 ? 1 : -1
             if lastVDir != 0 && dir != lastVDir {
                 stats.reversals += 1
+                #if DEBUG
                 Self.totalReversals += 1
+                #endif
             }
             lastVDir = dir
             lastV = v
@@ -181,7 +191,9 @@ final class VolumeDriver {
             } else if now - postedAt > Self.landTimeout {
                 inFlight = false
                 stats.timeouts += 1
+                #if DEBUG
                 Self.totalTimeouts += 1
+                #endif
                 guards.noteTimeout()
                 ev = "timeout"
             } else {
@@ -211,7 +223,9 @@ final class VolumeDriver {
     private func finish() {
         stats.catchUpMs = (CACurrentMediaTime() - lastChangeAt) * 1000
         Self.lastStats = stats
+        #if DEBUG
         Self.finishedCount += 1
+        #endif
         stopTimer()
         flushTrace()
         onIdle?()

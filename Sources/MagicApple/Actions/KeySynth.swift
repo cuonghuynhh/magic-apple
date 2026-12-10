@@ -98,7 +98,9 @@ enum KeySynth {
 // MARK: - media keys (native system HUD)
 
 extension KeySynth {
+    #if DEBUG
     static var mediaKeysPosted = 0
+    #endif
     private static let keyTypeSoundUp = 0
     private static let keyTypeSoundDown = 1
 
@@ -111,7 +113,9 @@ extension KeySynth {
     }
 
     private static func postMediaKey(keyType: Int, down: Bool, fine: Bool) {
+        #if DEBUG
         if down { mediaKeysPosted += 1 }
+        #endif
         let state = down ? 0xA : 0xB
         let flagBits = down ? 0xa00 : 0xb00
         var flags = NSEvent.ModifierFlags(rawValue: UInt(flagBits))

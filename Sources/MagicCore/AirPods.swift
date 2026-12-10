@@ -1,6 +1,6 @@
-/// AirPods listening modes as exposed by IOBluetoothDevice's private
-/// `listeningMode` property. Verified on hardware: 1=off, 2=noise
-/// cancellation, 3=transparency, 4=adaptive.
+/// AirPods listening modes as exposed by the Core Audio 'lstm' property.
+/// Verified on hardware: 1=off, 2=noise cancellation, 3=transparency,
+/// 4=adaptive.
 public enum ListeningMode: Int, Codable, CaseIterable {
     case off = 1
     case noiseCancellation = 2
@@ -17,14 +17,25 @@ public enum ListeningMode: Int, Codable, CaseIterable {
         }
     }
 
-    /// Touch Bar cap label.
-    public var cap: String {
+    /// Touch Bar cap label (English — cap labels in the bar are English).
+    public var touchBarCap: String {
         switch self {
-        case .off: return "TẮT"
-        case .noiseCancellation: return "CHỐNG ỒN"
-        case .transparency: return "XUYÊN ÂM"
-        case .adaptive: return "THÍCH ỨNG"
+        case .off: return "OFF"
+        case .noiseCancellation: return "NOISE CANCEL"
+        case .transparency: return "TRANSPARENCY"
+        case .adaptive: return "ADAPTIVE"
         }
+    }
+
+    /// Supported modes from the 'lsms' bitmask: Off is always supported,
+    /// bit i (0-based) means mode i+2. Mask 0 (or unreadable) → all modes.
+    public static func supportedModes(mask: UInt32) -> [ListeningMode] {
+        if mask == 0 { return allCases }
+        var out: [ListeningMode] = [.off]
+        for bit in 0..<3 where mask & (1 << bit) != 0 {
+            if let m = ListeningMode(rawValue: bit + 2) { out.append(m) }
+        }
+        return out
     }
 }
 
@@ -128,5 +139,20 @@ extension KeyShortcut {
         if modifiers.contains(.shift) { s += "⇧" }
         if modifiers.contains(.command) { s += "⌘" }
         return s + (Self.keyNames[keyCode] ?? "key\(keyCode)")
+    }
+}
+
+/// Dock tray capacity when the AirPods item is visible on the Touch Bar.
+/// The tray holds N + 0.5 icon slots (half-icon cue); giving room to the
+/// AirPods item removes whole 32 pt slots.
+public enum AirPodsDockLayout {
+    public static let fullSlots = 9.5
+    public static let iconSlot: Double = 32
+
+    /// airPodsWidth 0 → 9.5 slots; ~80–112 pt item → 6.5 slots.
+    public static func slots(airPodsWidth: Double) -> Double {
+        guard airPodsWidth > 0 else { return fullSlots }
+        let used = (airPodsWidth / iconSlot).rounded()
+        return max(0.5, fullSlots - used)
     }
 }

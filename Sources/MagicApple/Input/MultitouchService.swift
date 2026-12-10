@@ -274,7 +274,9 @@ final class MultitouchService {
     private func watchHotPlug() {
         let port = IONotificationPortCreate(kIOMainPortDefault)
         ioPort = port
-        guard let rlSrc = IONotificationPortGetRunLoopSource(port)?.takeRetainedValue() else { return }
+        // The run loop source is owned by the port — borrowed reference,
+        // never retain/release it (IONotificationPortDestroy disposes both).
+        guard let rlSrc = IONotificationPortGetRunLoopSource(port)?.takeUnretainedValue() else { return }
         CFRunLoopAddSource(CFRunLoopGetMain(), rlSrc, .defaultMode)
 
         let ctx = Unmanaged.passUnretained(self).toOpaque()

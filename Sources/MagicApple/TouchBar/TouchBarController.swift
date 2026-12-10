@@ -113,8 +113,8 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private var airPodsState: (cap: String, symbol: String, visible: Bool)?
     /// Tap on the AirPods item → cycle listening mode.
     var onAirPodsTap: (() -> Void)?
-    /// Content width sized to the widest cap label ("CHỐNG ỒN"/"THÍCH ỨNG").
-    private static let airPodsContentWidth: CGFloat = 62
+    /// Content width sized to the widest cap label ("TRANSPARENCY").
+    private static let airPodsContentWidth: CGFloat = 76 // fits "TRANSPARENCY"
     private var dateCapFormat = "EEE dd/MM"
     private var dateValueFormat = "h:mm a"
     private var dockHost: NSView?
@@ -390,6 +390,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             if st.visible {
                 let img = NSImage(systemSymbolName: st.symbol, accessibilityDescription: "AirPods")
                 let conf = NSImage.SymbolConfiguration(pointSize: 20, weight: .regular)
+                    .applying(.init(paletteColors: [.white]))
                 icon.image = img?.withSymbolConfiguration(conf) ?? img
             }
             w.constant = st.visible ? Self.airPodsContentWidth + 22 : 0
@@ -406,10 +407,12 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         if visible {
             let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: "AirPods")
             let conf = NSImage.SymbolConfiguration(pointSize: 20, weight: .regular)
+                .applying(.init(paletteColors: [.white]))
             airPodsIcon?.image = img?.withSymbolConfiguration(conf) ?? img
         }
         airPodsWidthConstraint?.constant =
             visible ? Self.airPodsContentWidth + 22 : 0
+        updateDock() // shrink/restore the dock so the bar always fits
     }
 
     // MARK: - dock
@@ -495,8 +498,12 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         ])
         let size = stack.fittingSize
         doc.frame = NSRect(origin: .zero, size: size)
-        // 9.5 icons: 4 pt leading inset + 9 full slots (24 pt icon + 8 pt spacing) + half of the 10th icon
-        let maxWidth: CGFloat = 4 + 9 * 32 + 12
+        // n + 0.5 icons: 4 pt leading inset + n full slots (24 pt icon + 8 pt spacing) + half of the next icon.
+        // When the AirPods item is visible it takes the room of whole slots.
+        let slots = (airPodsState?.visible == true)
+            ? AirPodsDockLayout.slots(airPodsWidth: Double(Self.airPodsContentWidth) + 22)
+            : AirPodsDockLayout.fullSlots
+        let maxWidth: CGFloat = 4 + CGFloat(Int(slots)) * 32 + 12
         if let c = dockWidthConstraint {
             c.constant = min(size.width, maxWidth)
         } else {

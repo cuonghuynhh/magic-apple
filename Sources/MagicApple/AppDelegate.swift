@@ -90,11 +90,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let airPods = AirPodsService()
         self.airPods = airPods
-        airPods.onUpdate = { [weak self] _, target in
+        airPods.onUpdate = { [weak self] in
             guard let self else { return }
-            if let tid = target, let d = airPods.deviceList.first(where: { $0.id == tid }),
-               let dev = airPods.device(for: tid) {
-                self.touchBar?.setAirPods(cap: d.mode?.cap ?? "",
+            if let tid = airPods.targetDeviceID,
+               let dev = airPods.deviceList.first(where: { $0.id == tid }) {
+                self.touchBar?.setAirPods(cap: dev.mode?.touchBarCap ?? "…",
                                           symbolName: airPods.symbolName(for: dev),
                                           visible: true)
             } else {
@@ -102,18 +102,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         touchBar?.onAirPodsTap = { [weak self] in
-            guard let self, let airPods = self.airPods, let tid = airPods.targetID else { return }
-            if let d = airPods.deviceList.first(where: { $0.id == tid }), let cur = d.mode {
-                let next = ListeningModeCycle.next(current: cur, cycle: d.supported)
-                airPods.optimistic(next, on: tid)
-            }
-            airPods.cycle(on: tid)
+            self?.airPods?.cycle(on: nil)
         }
         airPods.start()
 
         let hk = HotkeyService()
         hk.onFire = { [weak self] slot in
-            guard let self, let tid = self.airPods?.targetID else { return }
+            guard let self, let tid = self.airPods?.targetDeviceID else { return }
             switch slot {
             case .cycle: self.airPods?.cycle(on: tid)
             case .off: self.airPods?.set(.off, on: tid)

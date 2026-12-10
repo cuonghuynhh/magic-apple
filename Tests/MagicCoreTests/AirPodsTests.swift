@@ -53,7 +53,29 @@ import Testing
     #expect(ListeningMode.noiseCancellation.title == "Chống ồn")
     #expect(ListeningMode.transparency.title == "Xuyên âm")
     #expect(ListeningMode.adaptive.title == "Thích ứng")
-    #expect(ListeningMode.noiseCancellation.cap == "CHỐNG ỒN")
+    #expect(ListeningMode.off.touchBarCap == "OFF")
+    #expect(ListeningMode.noiseCancellation.touchBarCap == "NOISE CANCEL")
+    #expect(ListeningMode.transparency.touchBarCap == "TRANSPARENCY")
+    #expect(ListeningMode.adaptive.touchBarCap == "ADAPTIVE")
+}
+
+// MARK: - lsms mask → supported modes
+
+@Test func maskSupportedModes() {
+    #expect(ListeningMode.supportedModes(mask: 7) == [.off, .noiseCancellation, .transparency, .adaptive])
+    #expect(ListeningMode.supportedModes(mask: 0) == ListeningMode.allCases)
+    #expect(ListeningMode.supportedModes(mask: 1) == [.off, .noiseCancellation])
+    #expect(ListeningMode.supportedModes(mask: 2) == [.off, .transparency])
+    #expect(ListeningMode.supportedModes(mask: 4) == [.off, .adaptive])
+}
+
+// MARK: - AirPodsDockLayout
+
+@Test func dockSlots() {
+    #expect(AirPodsDockLayout.slots(airPodsWidth: 0) == 9.5)
+    #expect(AirPodsDockLayout.slots(airPodsWidth: 98) == 6.5)
+    #expect(AirPodsDockLayout.slots(airPodsWidth: 84) == 6.5)
+    #expect(AirPodsDockLayout.slots(airPodsWidth: 32) == 8.5)
 }
 
 // MARK: - KeyShortcut validation & display

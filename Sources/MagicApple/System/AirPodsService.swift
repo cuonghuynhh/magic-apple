@@ -1,224 +1,246 @@
 import AppKit
+import CoreAudio
+import Foundation
 import IOBluetooth
 import MagicCore
 import PrivateBridge
 import os
 
-/// Tracks connected AirPods-family devices that support the private
-/// listening-mode selectors, and lets hotkeys/menu/Touch Bar read and
-/// change the mode. Devices are keyed by Bluetooth address so a reconnect
-/// (or a second IOBluetoothDevice instance for the same headset) never
-/// creates a duplicate. Change notification: no KVO/notification exists
-/// for `listeningMode`, so we poll every 2 s (0.5 s tolerance) — only
-/// while a capable device is connected and the screen is awake.
-final class AirPodsService: NSObject {
+/// Core Audio 'lstm'/'lsms' properties (AirPods listening mode). Both are
+/// global-scope UInt32 on the output device; lstm is settable, lsms is the
+/// supported-mode bitmask (bit i → mode i+2).
+private let kLSTM = AudioObjectPropertySelector(0x6c73746d) // 'lstm'
+private let kLSMS = AudioObjectPropertySelector(0x6c736d73) // 'lsms'
+private func mainAddr(_ sel: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioObjectPropertyScopeGlobal,
+                               mElement: kAudioObjectPropertyElementMain)
+}
+
+final class AirPodsService {
     struct Device: Equatable {
-        /// Bluetooth address (or an instance-key fallback if unreadable).
-        let id: String
+        let id: String              // UID minus ":output" (BT address)
         let name: String
-        let productID: Int
-        /// nil until a valid mode (1–4) has been read.
-        var mode: ListeningMode?
+        let productID: Int          // -1 unknown
+        var mode: ListeningMode?    // nil = unknown (raw outside 1...4)
         var supported: [ListeningMode]
     }
 
-    /// (devices, targetDeviceID) published whenever either changes.
-    var onUpdate: (([Device], String?) -> Void)?
+    private(set) var devices: [String: Device] = [:]
+    /// audio object id keyed by device id
+    private var audioIDs: [String: AudioObjectID] = [:]
+    private var connectAddr = mainAddr(AudioObjectPropertySelector(kAudioHardwarePropertyDevices))
+    private var lstmAddr = mainAddr(kLSTM)
+    private var lsmsAddr = mainAddr(kLSMS)
+    private var listening = false
+    private var listBlock: AudioObjectPropertyListenerBlock?
+    private var lstmBlocks: [String: AudioObjectPropertyListenerBlock] = [:]
+    private var lsmsBlocks: [String: AudioObjectPropertyListenerBlock] = [:]
+    private var confirmWork: DispatchWorkItem?
+    var onUpdate: (() -> Void)?
 
-    private let logger = Logger(subsystem: "dev.magicapple.MagicApple", category: "airpods")
-    private var connectNotif: IOBluetoothUserNotification?
-    private var disconnectNotifs: [String: IOBluetoothUserNotification] = [:]
-    private var devices: [String: IOBluetoothDevice] = [:]
-    private var supported: [String: Set<ListeningMode>] = [:]
-    private var modes: [String: ListeningMode] = [:]
-    private var rawLogged: Set<String> = []
-    private var connectOrder: [String] = []   // most recent last
-    private var screenAwake = true
-    private var pollTimer: DispatchSourceTimer?
-    private var observers: [NSObjectProtocol] = []
-
-    private static func key(_ d: IOBluetoothDevice) -> String {
-        d.addressString ?? "obj-\(ObjectIdentifier(d).hashValue)"
-    }
-
-    var deviceList: [Device] {
-        connectOrder.compactMap { id in
-            guard let dev = devices[id] else { return nil }
-            return Device(id: id,
-                          name: dev.name ?? "AirPods",
-                          productID: Int(PBDeviceProductID(dev)),
-                          mode: modes[id],
-                          supported: ListeningMode.allCases.filter {
-                              supported[id]?.contains($0) ?? true })
-        }
-    }
-
-    /// The device hotkeys/Touch Bar act on: the most recently connected
-    /// capable device (default-output detection left as future work).
-    var targetID: String? { deviceList.last?.id }
-
-    func device(for id: String) -> IOBluetoothDevice? { devices[id] }
+    private let log = Logger(subsystem: "dev.magicapple.MagicApple", category: "airpods")
 
     func start() {
-        scanPaired()
-        connectNotif = IOBluetoothDevice.register(
-            forConnectNotifications: self,
-            selector: #selector(deviceConnected(_:device:)))
-        observers.append(NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
-                self?.screenAwake = false
-                self?.updatePoll()
-            })
-        observers.append(NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
-                self?.screenAwake = true
-                self?.updatePoll()
-            })
-        updatePoll()
-    }
-
-    private func scanPaired() {
-        let paired = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []
-        var found = 0
-        for d in paired where d.isConnected() && capable(d) {
-            adopt(d)
-            found += 1
+        guard !listening else { return }
+        listening = true
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            self?.rescan()
         }
-        logger.notice("airpods: paired=\(paired.count) capable-connected=\(found)")
+        listBlock = block
+        AudioObjectAddPropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject), &connectAddr, .main, block)
+        rescan()
     }
 
-    /// An Apple audio product (0x20xx productID). Mode 0 while idle is
-    /// normal, so capability is the product family, not a nonzero read.
-    private func capable(_ d: IOBluetoothDevice) -> Bool {
-        PBIsAppleAudioDevice(d)
-    }
-
-    /// Returns the mode for a raw `listeningMode` value, logging unknown
-    /// values once per device. Only 1–4 are published.
-    private func readMode(_ d: IOBluetoothDevice, id: String) -> ListeningMode? {
-        let raw = Int(PBListeningMode(d))
-        if let m = ListeningMode(rawValue: raw) { return m }
-        if rawLogged.insert(id).inserted {
-            logger.notice("airpods: unknown raw listeningMode=\(raw) on '\(d.name ?? "?", privacy: .public)'")
+    func stop() {
+        guard listening else { return }
+        listening = false
+        if let block = listBlock {
+            AudioObjectRemovePropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject), &connectAddr, .main, block)
+            listBlock = nil
         }
-        return nil
+        for key in audioIDs.keys { unadopt(key) }
     }
 
-    private func adopt(_ d: IOBluetoothDevice) {
-        let id = Self.key(d)
-        guard devices[id] == nil else { return }
-        devices[id] = d
-        supported[id] = Set(ListeningMode.allCases)   // shrink on failed set
-        modes[id] = readMode(d, id: id)               // may be nil until poll
-        connectOrder.append(id)
-        disconnectNotifs[id] = d.register(
-            forDisconnectNotification: self,
-            selector: #selector(deviceDisconnected(_:device:)))
-        let pid = String(Int(PBDeviceProductID(d)), radix: 16)
-        let cfgs = String(PBListeningModeConfigs(d), radix: 16)
-        let mode = Int(PBListeningMode(d))
-        logger.notice("airpods: connected '\(d.name ?? "?", privacy: .public)' addr=\(id, privacy: .public) pid=0x\(pid, privacy: .public) mode=\(mode) configs=0x\(cfgs, privacy: .public) symbol=\(self.symbolName(for: d), privacy: .public)")
-        updatePoll()
+    // MARK: - discovery (device list listener fires on .main)
+
+    private func rescan() {
+        var addr = mainAddr(AudioObjectPropertySelector(kAudioHardwarePropertyDevices))
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject),
+                                             &addr, 0, nil, &size) == noErr else { return }
+        var ids = [AudioObjectID](repeating: 0, count: Int(size) / 4)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject),
+                                         &addr, 0, nil, &size, &ids) == noErr else { return }
+        var seen = Set<String>()
+        for id in ids {
+            guard AudioObjectHasProperty(id, &lstmAddr),
+                  let uid = stringProp(id, kAudioDevicePropertyDeviceUID),
+                  uid.hasSuffix(":output") else { continue }
+            let key = String(uid.dropLast(":output".count))
+            seen.insert(key)
+            if audioIDs[key] == nil { adopt(key: key, audioID: id) }
+        }
+        for key in audioIDs.keys where !seen.contains(key) { unadopt(key) }
+    }
+
+    private func stringProp(_ id: AudioObjectID, _ sel: AudioObjectPropertySelector) -> String? {
+        var a = mainAddr(sel)
+        var s: Unmanaged<CFString>?
+        var sz = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(id, &a, 0, nil, &sz, &s) == noErr, let s else { return nil }
+        return s.takeRetainedValue() as String
+    }
+
+    private func u32(_ id: AudioObjectID, _ addr: inout AudioObjectPropertyAddress) -> UInt32? {
+        var v: UInt32 = 0
+        var sz: UInt32 = 4
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &sz, &v) == noErr else { return nil }
+        return v
+    }
+
+    private func adopt(key: String, audioID: AudioObjectID) {
+        audioIDs[key] = audioID
+        let name = stringProp(audioID, kAudioObjectPropertyName) ?? "AirPods"
+        let rawMode = u32(audioID, &lstmAddr) ?? 0
+        let mode = ListeningMode(rawValue: Int(rawMode))
+        let mask = u32(audioID, &lsmsAddr) ?? 0
+        let supported = ListeningMode.supportedModes(mask: mask)
+        let pid = IOBluetoothDevice(addressString: key).map { Int(PBDeviceProductID($0)) } ?? -1
+        devices[key] = Device(id: key, name: name, productID: pid,
+                              mode: mode, supported: supported)
+        let info = "connected '\(name)' uid=\(key) pid=0x\(String(pid, radix: 16)) "
+            + "mode=\(rawMode) mask=0x\(String(mask, radix: 16))"
+        log.notice("\(info, privacy: .public)")
+        // listeners publish real mode changes (stem squeeze / Control Center)
+        let lstmBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            self?.modeChanged(key: key)
+        }
+        let lsmsBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            self?.maskChanged(key: key)
+        }
+        lstmBlocks[key] = lstmBlock
+        lsmsBlocks[key] = lsmsBlock
+        AudioObjectAddPropertyListenerBlock(audioID, &lstmAddr, .main, lstmBlock)
+        AudioObjectAddPropertyListenerBlock(audioID, &lsmsAddr, .main, lsmsBlock)
         publish()
     }
 
-    func symbolName(for d: IOBluetoothDevice) -> String {
-        for s in AirPodsSymbol.symbols(productID: Int(PBDeviceProductID(d)))
-        where NSImage(systemSymbolName: s, accessibilityDescription: nil) != nil {
-            return s
+    private func unadopt(_ key: String) {
+        guard let audioID = audioIDs.removeValue(forKey: key) else { return }
+        if let b = lstmBlocks.removeValue(forKey: key) {
+            AudioObjectRemovePropertyListenerBlock(audioID, &lstmAddr, .main, b)
+        }
+        if let b = lsmsBlocks.removeValue(forKey: key) {
+            AudioObjectRemovePropertyListenerBlock(audioID, &lsmsAddr, .main, b)
+        }
+        devices.removeValue(forKey: key)
+        log.notice("disconnected \(key, privacy: .public)")
+        publish()
+    }
+
+    private func modeChanged(key: String) {
+        guard let audioID = audioIDs[key], devices[key] != nil else { return }
+        let raw = u32(audioID, &lstmAddr) ?? 0
+        let mode = ListeningMode(rawValue: Int(raw))
+        if mode != nil { confirmWork?.cancel(); confirmWork = nil } // delivery confirms
+        if devices[key]?.mode != mode {
+            devices[key]?.mode = mode
+            log.notice("\(key, privacy: .public) mode -> \(raw)")
+            publish()
+        }
+    }
+
+    private func maskChanged(key: String) {
+        guard let audioID = audioIDs[key], devices[key] != nil else { return }
+        let mask = u32(audioID, &lsmsAddr) ?? 0
+        let modes = ListeningMode.supportedModes(mask: mask)
+        if devices[key]?.supported != modes {
+            devices[key]?.supported = modes
+            publish()
+        }
+    }
+
+    // MARK: - control
+
+    /// The capable device that is the current default audio output if any,
+    /// else any connected capable device.
+    private var tid: String? {
+        var addr = mainAddr(AudioObjectPropertySelector(kAudioHardwarePropertyDefaultOutputDevice))
+        var defID = AudioObjectID(0)
+        var sz = UInt32(MemoryLayout<AudioObjectID>.size)
+        if AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject),
+                                      &addr, 0, nil, &sz, &defID) == noErr {
+            if let key = audioIDs.first(where: { $0.value == defID })?.key,
+               devices[key]?.supported.isEmpty == false { return key }
+        }
+        for (key, dev) in devices where !dev.supported.isEmpty { return key }
+        return nil
+    }
+
+    var targetDeviceID: String? { tid }
+
+    /// First SF Symbol candidate that exists on this macOS.
+    func symbolName(for dev: Device) -> String {
+        for name in AirPodsSymbol.symbols(productID: dev.productID) {
+            if NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil {
+                return name
+            }
         }
         return "airpods"
     }
 
-    @objc private func deviceConnected(_ notification: IOBluetoothUserNotification,
-                                       device: IOBluetoothDevice) {
-        guard device.isConnected(), capable(device) else {
-            logger.notice("airpods: connect '\(device.name ?? "?", privacy: .public)' not capable")
-            return
+    func set(_ mode: ListeningMode, on key: String? = nil) {
+        guard let key = key ?? tid, let audioID = audioIDs[key],
+              var dev = devices[key], dev.supported.contains(mode) else { return }
+        confirmWork?.cancel()
+        dev.mode = mode   // optimistic
+        devices[key] = dev
+        publish()
+        var m = UInt32(mode.rawValue)
+        let st = AudioObjectSetPropertyData(audioID, &lstmAddr, 0, nil, 4, &m)
+        log.notice("\(key, privacy: .public) set lstm=\(mode.rawValue) err=\(st)")
+        let work = DispatchWorkItem { [weak self] in
+            self?.revertIfUnconfirmed(key: key, target: mode)
         }
-        adopt(device)
+        confirmWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
     }
 
-    @objc private func deviceDisconnected(_ notification: IOBluetoothUserNotification,
-                                          device: IOBluetoothDevice) {
-        let id = Self.key(device)
-        devices.removeValue(forKey: id)
-        supported.removeValue(forKey: id)
-        modes.removeValue(forKey: id)
-        rawLogged.remove(id)
-        connectOrder.removeAll { $0 == id }
-        disconnectNotifs.removeValue(forKey: id)?.unregister()
-        logger.notice("airpods: disconnected '\(device.name ?? "?", privacy: .public)'")
-        updatePoll()
+    private func revertIfUnconfirmed(key: String, target: ListeningMode) {
+        confirmWork = nil
+        guard let audioID = audioIDs[key], var dev = devices[key],
+              dev.mode == target else { return }
+        let actual = ListeningMode(rawValue: Int(u32(audioID, &lstmAddr) ?? 0))
+        guard actual != target else { return }
+        dev.mode = actual
+        if actual != nil { dev.supported.removeAll { $0 == target } }
+        devices[key] = dev
+        log.notice("\(key, privacy: .public) set \(target.rawValue) unconfirmed -> actual=\(actual?.rawValue ?? 0), reverted")
         publish()
     }
 
-    // MARK: - mode changes
-
-    /// Writes a mode on the device and publishes the actual readback.
-    func set(_ mode: ListeningMode, on id: String) {
-        guard let dev = devices[id] else { return }
-        PBSetListeningMode(dev, Int32(mode.rawValue))
-        logger.notice("airpods: set \(mode.cap, privacy: .public) on '\(dev.name ?? "?", privacy: .public)'")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            guard let self, let dev = self.devices[id] else { return }
-            if let actual = self.readMode(dev, id: id) {
-                if actual != mode {
-                    self.supported[id]?.remove(mode)
-                    self.logger.notice("airpods: mode \(mode.cap, privacy: .public) rejected (readback=\(actual.cap, privacy: .public)) — dropping from supported")
-                }
-                self.modes[id] = actual
-            }
-            self.publish()
+    func cycle(on key: String? = nil) {
+        guard let key = key ?? tid, let dev = devices[key] else { return }
+        let next: ListeningMode
+        if let cur = dev.mode {
+            next = ListeningModeCycle.next(current: cur, cycle: dev.supported)
+        } else {
+            next = ListeningMode.allCases.first { dev.supported.contains($0) } ?? .off
         }
+        log.notice("\(key, privacy: .public) cycle \(dev.mode?.title ?? "nil", privacy: .public) -> \(next.title, privacy: .public)")
+        set(next, on: key)
     }
 
-    func cycle(on id: String) {
-        guard let dev = devices[id] else { return }
-        let cur = modes[id] ?? .off
-        let cycleSet = ListeningMode.allCases.filter { supported[id]?.contains($0) ?? true }
-        let next = ListeningModeCycle.next(current: cur, cycle: cycleSet)
-        logger.notice("airpods: cycle '\(dev.name ?? "?", privacy: .public)' \(cur.cap, privacy: .public) -> \(next.cap, privacy: .public)")
-        self.set(next, on: id)
-    }
+    // MARK: - publish
 
-    /// Optimistic mode for UI feedback before the readback lands.
-    func optimistic(_ mode: ListeningMode, on id: String) {
-        modes[id] = mode
-        publish()
-    }
-
-    // MARK: - polling
-
-    private func updatePoll() {
-        let want = screenAwake && !devices.isEmpty
-        if want, pollTimer == nil {
-            let t = DispatchSource.makeTimerSource(queue: .main)
-            t.schedule(deadline: .now() + 2, repeating: 2.0, leeway: .milliseconds(500))
-            t.setEventHandler { [weak self] in self?.poll() }
-            pollTimer = t
-            t.resume()
-            logger.notice("airpods: poll timer started (2 s)")
-        } else if !want, let t = pollTimer {
-            pollTimer = nil
-            t.cancel()
-            logger.notice("airpods: poll timer stopped")
-        }
-    }
-
-    private func poll() {
-        var changed = false
-        for (id, dev) in devices {
-            if let m = readMode(dev, id: id), m != modes[id] {
-                modes[id] = m
-                changed = true
-                logger.notice("airpods: external mode change '\(dev.name ?? "?", privacy: .public)' -> \(m.cap, privacy: .public)")
-            }
-        }
-        if changed { publish() }
+    var deviceList: [Device] {
+        devices.values.sorted { $0.id < $1.id }
     }
 
     private func publish() {
-        onUpdate?(deviceList, targetID)
+        dispatchPrecondition(condition: .onQueue(.main))
+        onUpdate?()
     }
 }

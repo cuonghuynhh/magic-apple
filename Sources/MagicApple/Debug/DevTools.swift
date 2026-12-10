@@ -192,14 +192,14 @@ extension AppDelegate {
     /// mode, reads it back, then restores the original. Short — the user
     /// may be wearing them.
     func runAirPodsSelftest() {
-        guard let airPods, let tid = airPods.targetID,
+        guard let airPods, let tid = airPods.targetDeviceID,
               let d = airPods.deviceList.first(where: { $0.id == tid }) else {
             logger.notice("airpods selftest: no capable device")
             FileHandle.standardOutput.write("airpods selftest: no capable device\n".data(using: .utf8)!)
             return
         }
         let orig = d.mode ?? .off
-        logger.notice("airpods selftest: '\(d.name, privacy: .public)' productID=0x\(String(d.productID, radix: 16), privacy: .public) original=\(orig.cap, privacy: .public)")
+        logger.notice("airpods selftest: '\(d.name, privacy: .public)' productID=0x\(String(d.productID, radix: 16), privacy: .public) original=\(orig.touchBarCap, privacy: .public)")
         FileHandle.standardOutput.write(
             "airpods selftest: '\(d.name)' pid=0x\(String(d.productID, radix: 16)) original=\(orig)\n"
                 .data(using: .utf8)!)
@@ -216,8 +216,8 @@ extension AppDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                     let readback = airPods.deviceList.first(where: { $0.id == tid })?.mode
                     let supported = airPods.deviceList.first(where: { $0.id == tid })?.supported ?? []
-                    let line = "airpods selftest: final=\(readback?.cap ?? "?") "
-                        + "supported=\(supported.map(\.cap).joined(separator: ",")) — restoring \(orig)"
+                    let line = "airpods selftest: final=\(readback?.touchBarCap ?? "?") "
+                        + "supported=\(supported.map(\.touchBarCap).joined(separator: ",")) — restoring \(orig)"
                     self.logger.notice("\(line, privacy: .public)")
                     FileHandle.standardOutput.write((line + "\n").data(using: .utf8)!)
                     airPods.set(orig, on: tid)

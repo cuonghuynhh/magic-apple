@@ -30,4 +30,15 @@ typedef struct {
 // Reads the fan-0 control keys (no root needed).
 PBFanStats PBSensorsFan(void);
 
+typedef struct {
+    float dcInV;        // VD0R DC-in volts
+    float dcInA;        // ID0R DC-in amps
+    float dcInW;        // PDTR DC-in watts
+    float systemW;      // PSTR total system watts
+    unsigned int valid; // bit0 V, bit1 A, bit2 W, bit3 sys
+} PBPowerStats;
+
+// Reads the DC-in/system power keys (no root needed).
+PBPowerStats PBSensorsPower(void);
+
 #endif

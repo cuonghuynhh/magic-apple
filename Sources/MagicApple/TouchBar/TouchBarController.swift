@@ -130,6 +130,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private var dockWidthConstraint: NSLayoutConstraint?
     private var minuteTimer: Timer?
     private var batterySource: CFRunLoopSource?
+    private var chargeAlert: String?
     private var iconCache: [String: NSImage] = [:]
     private var observers: [NSObjectProtocol] = []
     private var started = false
@@ -335,10 +336,20 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             default: remaining = .seconds(Int(IOPSGetTimeRemainingEstimate()))
             }
         }
-        batteryCapLabel?.stringValue = BatteryText.label(remaining)
+        batteryCapLabel?.stringValue = chargeAlert ?? BatteryText.label(remaining)
         batteryLabel?.stringValue = "\(percent(desc: desc))%"
-        batteryCapLabel?.textColor = .white.withAlphaComponent(0.6)
-        batteryLabel?.textColor = .white
+        batteryCapLabel?.textColor = chargeAlert != nil ? .systemOrange
+            : .white.withAlphaComponent(0.6)
+        batteryLabel?.textColor = chargeAlert != nil ? .systemOrange : .white
+    }
+
+    /// While a charge problem is confirmed the battery cap shows the alert
+    /// (e.g. `5V ⚠︎`, `−12W`) and both lines go orange. nil restores it.
+    func setChargeAlert(_ cap: String?) {
+        if cap != chargeAlert {
+            chargeAlert = cap
+            updateBattery()
+        }
     }
 
     private func percent(desc: [String: Any]?) -> Int {

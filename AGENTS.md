@@ -31,6 +31,10 @@ module can `import Testing` (the `swift-testing` framework lives in
 target's `linkerSettings` in `Package.swift` already carry the matching
 `-F`/`-rpath` so the test bundle links and loads `Testing.framework`.
 
+If `xcode-select -p` points at an `/Applications/Xcode.app` whose SDK is newer than
+the CLT toolchain ("this SDK is not supported"), prefix commands with
+`DEVELOPER_DIR=/Library/Developer/CommandLineTools`.
+
 Run the app: `.build/debug/MagicApple`
 Debug gesture logging: `defaults write dev.magicapple.MagicApple debugGestures -bool YES`
 
@@ -52,12 +56,14 @@ signing with a warning. `make-signing-cert.sh` prints the manual
 
 ## Debug flags
 
-- `defaults write dev.magicapple.MagicApple.prefs debugGestures -bool YES` — device enumeration, DFR symbol resolution, frame-rate-while-touching logs (subsystem `dev.magicapple.MagicApple`, `log show/stream`). NOTE: the suite is `.prefs` — `UserDefaults(suiteName: bundleID)` is invalid for bundled apps.
+- `defaults write dev.magicapple.MagicApple.prefs debugGestures -bool YES` — device enumeration, DFR symbol resolution, frame-rate-while-touching logs (subsystem `dev.magicapple.MagicApple`, `log show/stream`). NOTE: the suite is `.prefs` — `UserDefaults(suiteName: bundleID)` is invalid for bundled apps. With debugGestures on, gesture events log at `.notice` (persisted for bug reports; per-frame `continuousChanged` omitted) and the fan debug line is throttled (on auto↔manual change, ≥200 rpm drift, else every 30 s).
 - `--touchbar-cycle` — presents the Touch Bar, minimizes at +2 s, re-presents at +3.5 s (verify with `screencapture -b`). Debug builds only (`#if DEBUG`).
 - `--touchbar-glow-demo` — synthetic temps through the real applyTemps path to exercise the thermal glow (prints levels/trends). `--temps-trace` — prints live glow state each second on the real sensor path. Debug builds only.
+- `--charge-demo` — synthetic power samples through the real ChargeService path (5 V contract fallback → healthy → overload); prints snapshot lines + events to stdout. Debug builds only.
+- Charge monitor: `ChargeService` polls SMC VD0R/ID0R/PDTR/PSTR on a utility-queue DispatchSourceTimer — 5 s while on AC, 1 s while the status menu is open, stopped on battery (the other intentional polling timer). AC state and advertised adapter W/V (`Watts`, `AdapterVoltage` keys, mV) refresh on `IOPSNotificationCreateRunLoopSource`, not per tick. `ChargeMonitor` (MagicCore) confirms a problem after 15 s continuous (lowVoltage / underpowered / loadExceedsAdapter), recovers after 10 s healthy, alerts ≤1/60 s. Events → macOS notification (no sound, only in a packaged .app), orange `bolt.trianglebadge.exclamationmark` status icon, orange Touch Bar battery cap (`5V ⚠︎` / `−12W`), and a `Sạc:` line at the top of the menu. Log category `charge`.
 - Fan control: `MagicFanHelper` XPC daemon (`dev.magicapple.fanhelper`, launchd on-demand, runs as root) owns SMC writes (F0Md/F0Tg; watchdog → auto after 5 s silence, exits after 60 s idle). Clients are gated by `setConnectionCodeSigningRequirement` (leaf cert SHA-1 baked in `FanXPC.swift`; build-app.sh verifies it matches "MagicApple Local Signing"). The app only reads SMC (no root). Install/uninstall via menu (`Cài helper điều khiển quạt…` → `/usr/bin/osascript` subprocess admin prompt) or scripts/install-fan-helper.sh / uninstall-fan-helper.sh.
 - Temperatures widget: a 1 s DispatchSourceTimer (tolerance 0.1 s) is the one intentional polling timer besides the minute clock — runs only while the bar is presented and the screen is awake; sensor reads happen on a utility queue (~6 ms/pass on M2, 33 SMC keys). SMC key discovery: index enumeration is a stub on Apple Silicon (every index returns #KEY), so `Tp*`, `Tg*`, `TB?T` names are probed directly; lists logged once via `temps: cpu=… gpu=… bat=…`.
-- Volume gesture stats: one `.notice` line per edge-slide gesture end; with debugGestures, a CSV per gesture is also written to `~/Library/Logs/MagicApple/vol-trace-<ts>.csv` (last 20 kept) (`vol gesture: frames=… coarse=… fine=… jumps=… keysTimedOut=… catchUpMs=…`).
+- Volume gesture stats: one `.notice` line per edge-slide gesture end; with debugGestures, a CSV per gesture is also written to `~/Library/Logs/MagicApple/vol-trace-<ts>.csv` (last 20, ≤3 days) (`vol gesture: frames=… coarse=… fine=… jumps=… keysTimedOut=… catchUpMs=…`).
 - `--volume-bench` / `--volume-selftest` — synthetic edge-slide swipes / 4 up+down media-key steps (compares hybrid vs prior keys-only design). Debug builds only (`#if DEBUG`, lives in `Sources/MagicApple/Debug/DevTools.swift`).
 - `--no-onboarding` — skips the first-run NSAlert.
 - The ✕ close box is suppressed by `bar.escapeKeyReplacementItemIdentifier`

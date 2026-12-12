@@ -13,6 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusMenu: StatusMenu?
     private var btt: BTTWatcher?
     private let fan = FanService()
+    private var lidMonitor: LidMonitor?
+    var charge: ChargeService?
     var airPods: AirPodsService?
     var hotkeys: HotkeyService?
     private var airPodsWindow: AirPodsShortcutsWindow?
@@ -179,6 +181,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fan.debugEnabled = debug
         fan.start()
 
+        let lid = LidMonitor()
+        lid.onChange = { [weak self] closed in self?.fan.setHold(.lid, closed) }
+        lid.start()
+        lidMonitor = lid
+
+        let ch = ChargeService()
+        ch.debugEnabled = debug
+        ch.onUpdate = { [weak self] snap, ev in
+            guard let self else { return }
+            statusMenu?.refreshCharge()
+            statusMenu?.setAlert(snap.problem != nil)
+            touchBar?.setChargeAlert(ch.touchBarCap(snap))
+            #if DEBUG
+            if CommandLine.arguments.contains("--charge-demo") {
+                var line = "charge-demo: \(ch.menuLines().joined(separator: " | "))"
+                if let ev { line += "  EVENT=\(ev)" }
+                FileHandle.standardOutput.write((line + "\n").data(using: .utf8)!)
+            }
+            #endif
+            if let ev {
+                switch ev {
+                case .alert:
+                    ch.notifier.post(id: Notifier.chargeID,
+                                     title: "Sạc không đủ công suất",
+                                     body: ch.alertBody(snap))
+                case .recovered:
+                    ch.notifier.post(id: Notifier.chargeID,
+                                     title: "Sạc đã ổn",
+                                     body: ch.recoveredBody(snap))
+                }
+            }
+        }
+        ch.start()
+        charge = ch
+
         let airPods = AirPodsService()
         self.airPods = airPods
         let modeIcons = ModeIcons()
@@ -243,6 +280,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--temps-trace") {
             runTempsTrace()
         }
+        if CommandLine.arguments.contains("--charge-demo") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { self.runChargeDemo() }
+        }
         if CommandLine.arguments.contains("--airpods-selftest") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { self.runAirPodsSelftest() }
         }
@@ -262,6 +302,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tap?.releasePointer(replay: false)
         tap?.stop()
         mt?.stop()
+        lidMonitor?.stop()
+        charge?.stop()
         fan.shutdown()
     }
 
@@ -319,6 +361,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             NSWorkspace.shared.open(self.store.directory)
         }
+        menu.chargeLines = { [weak self] in self?.charge?.menuLines() ?? [] }
+        menu.onMenuOpenChanged = { [weak self] open in
+            self?.charge?.setFastSampling(open) }
         menu.fanStatus = { [weak self] in self?.fan.statusLine ?? "Quạt: —" }
         menu.fanMode = { [weak self] in self?.store.config.fanMode ?? .apple }
         menu.helperInstalled = { [weak self] in self?.fan.helperInstalled ?? false }

@@ -204,3 +204,14 @@ PBFanStats PBSensorsFan(void) {
     if (PB_SMCReadUI8(smcConn, PB_SMCKey("F0Md"), &u)) { r.mode = u; r.valid |= 16; }
     return r;
 }
+
+PBPowerStats PBSensorsPower(void) {
+    PBSensorsInit();
+    PBPowerStats r = {0, 0, 0, 0, 0};
+    float f;
+    if (PB_SMCReadFlt(smcConn, PB_SMCKey("VD0R"), &f)) { r.dcInV = f; r.valid |= 1; }
+    if (PB_SMCReadFlt(smcConn, PB_SMCKey("ID0R"), &f)) { r.dcInA = f; r.valid |= 2; }
+    if (PB_SMCReadFlt(smcConn, PB_SMCKey("PDTR"), &f)) { r.dcInW = f; r.valid |= 4; }
+    if (PB_SMCReadFlt(smcConn, PB_SMCKey("PSTR"), &f)) { r.systemW = f; r.valid |= 8; }
+    return r;
+}

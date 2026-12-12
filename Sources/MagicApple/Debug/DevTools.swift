@@ -226,6 +226,43 @@ extension AppDelegate {
         }
     }
 
+    /// `--charge-demo`: synthetic power samples through the real
+    /// ChargeService pipeline (inject pauses real SMC ticks): 45 s of a
+    /// fallen-back 5 V contract, 50 s healthy after replug, then a 70 W
+    /// load on a 60 W adapter — compressed 5× so each UI state is visible
+    /// for several seconds of wall time. Snapshot lines print via the
+    /// onUpdate hook in AppDelegate.
+    func runChargeDemo() {
+        guard charge != nil else {
+            FileHandle.standardOutput.write("charge demo: no charge service\n".data(using: .utf8)!)
+            return
+        }
+        var k = 0  // wall tick: 1 s → synthetic +5 s
+        Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] timer in
+            guard let charge = self?.charge else { timer.invalidate(); return }
+            let t = Double(k) * 5
+            k += 1
+            let s: ChargeSample
+            switch t {
+            case ..<50:  // contract stuck at ~5 V
+                s = ChargeSample(t: t, onAC: true, adapterW: 60, adapterV: 20,
+                                 inV: 4.66, inW: 13.6, systemW: 25.6)
+            case ..<105: // healthy after replug (battery charging ~26 W)
+                s = ChargeSample(t: t, onAC: true, adapterW: 60, adapterV: 20,
+                                 inV: 19.7, inW: 54.6, systemW: 28.8)
+            case ..<185: // system pulls 70 W from a 60 W adapter
+                s = ChargeSample(t: t, onAC: true, adapterW: 60, adapterV: 20,
+                                 inV: 19.7, inW: 56, systemW: 70)
+            default:
+                timer.invalidate()
+                charge.endDemo()
+                FileHandle.standardOutput.write("charge demo: done\n".data(using: .utf8)!)
+                return
+            }
+            charge.inject(s)
+        }
+    }
+
     /// `--temps-trace`: prints the live glow levels/trends (fed by the real
     /// 1 s sensor path) to stdout each second, for flap/CPU measurement.
     func runTempsTrace() {

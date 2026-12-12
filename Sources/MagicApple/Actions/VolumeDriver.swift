@@ -91,10 +91,19 @@ final class VolumeDriver {
             let name = "vol-trace-\(Int(Date().timeIntervalSince1970 * 1000)).csv"
             try? rows.joined(separator: "\n").write(to: dir.appendingPathComponent(name),
                                                     atomically: true, encoding: .utf8)
-            if let files = try? FileManager.default.contentsOfDirectory(atPath: dir.path)
-                .filter({ $0.hasPrefix("vol-trace-") }).sorted(), files.count > 20 {
+            if var files = try? FileManager.default.contentsOfDirectory(atPath: dir.path)
+                .filter({ $0.hasPrefix("vol-trace-") }).sorted() {
+                let fm = FileManager.default
+                let cutoff = Date().addingTimeInterval(-3 * 86400)
+                files = files.filter { f in
+                    let p = dir.appendingPathComponent(f)
+                    let old = ((try? fm.attributesOfItem(atPath: p.path)[.modificationDate]) as? Date)
+                        .map { $0 < cutoff } ?? false
+                    if old { try? fm.removeItem(at: p) }
+                    return !old
+                }
                 for f in files.dropLast(20) {
-                    try? FileManager.default.removeItem(at: dir.appendingPathComponent(f))
+                    try? fm.removeItem(at: dir.appendingPathComponent(f))
                 }
             }
         }

@@ -5,6 +5,9 @@ final class StatusMenu: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 
     var warnings: () -> [String] = { [] }
+    var chargeLines: () -> [String] = { [] }
+    var onMenuOpenChanged: ((Bool) -> Void)?
+    private var chargeItems: [NSMenuItem] = []
     var gesturesEnabled: () -> Bool = { true }
     var calibrationEnabled: () -> Bool = { true }
     var launchAtLoginEnabled: () -> Bool = { false }
@@ -42,6 +45,15 @@ extension StatusMenu: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
+        chargeItems = []
+        for l in chargeLines() {
+            let m = NSMenuItem(title: l, action: nil, keyEquivalent: "")
+            m.isEnabled = false
+            menu.addItem(m)
+            chargeItems.append(m)
+        }
+        if !chargeItems.isEmpty { menu.addItem(.separator()) }
+
         for w in warnings() {
             let m = NSMenuItem(title: w, action: nil, keyEquivalent: "")
             m.isEnabled = false
@@ -74,6 +86,41 @@ extension StatusMenu: NSMenuDelegate {
         menu.addItem(item("Mở thư mục cấu hình", action: #selector(openConfigDir)))
         menu.addItem(.separator())
         menu.addItem(item("Thoát", action: #selector(quit)))
+    }
+
+    func menuWillOpen(_ menu: NSMenu) { onMenuOpenChanged?(true) }
+    func menuDidClose(_ menu: NSMenu) { onMenuOpenChanged?(false) }
+
+    /// Retitles the charge lines in place while the menu is tracking —
+    /// NSMenu redraws changed titles without a rebuild.
+    func refreshCharge() {
+        guard let menu = item.menu else { return }
+        let lines = chargeLines()
+        while chargeItems.count < lines.count {
+            let m = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+            m.isEnabled = false
+            menu.insertItem(m, at: chargeItems.count)
+            chargeItems.append(m)
+        }
+        while chargeItems.count > lines.count {
+            menu.removeItem(chargeItems.removeLast())
+        }
+        for (i, l) in lines.enumerated() { chargeItems[i].title = l }
+    }
+
+    /// Problem → orange warning glyph; clear → the usual hand.tap.
+    func setAlert(_ on: Bool) {
+        if on {
+            item.button?.image = NSImage(systemSymbolName: "bolt.trianglebadge.exclamationmark",
+                                         accessibilityDescription: "MagicApple")
+                ?? NSImage(systemSymbolName: "exclamationmark.triangle",
+                           accessibilityDescription: "MagicApple")
+            item.button?.contentTintColor = .systemOrange
+        } else {
+            item.button?.image = NSImage(systemSymbolName: "hand.tap",
+                                         accessibilityDescription: "MagicApple")
+            item.button?.contentTintColor = nil
+        }
     }
 
     private func item(_ title: String, action: Selector) -> NSMenuItem {

@@ -3,6 +3,8 @@ import MagicCore
 import PrivateBridge
 import os
 
+enum FanHold { case sleep, lid }
+
 /// Drives FanController and talks to the privileged helper over XPC.
 /// 1 s timer runs only while the mode isn't .apple and the helper is reachable.
 final class FanService {
@@ -36,10 +38,14 @@ final class FanService {
     /// rpm sent on the *previous* tick; nil when the last command was .auto.
     private var prevSentRPM: Double?
     private var lastSendAt = Date.distantPast
+    private var lastDebugLogAt = Date.distantPast
+    private var lastDebugRPM: Double?
+    private var lastDebugWasManual = false
     private var detector = FanConflictDetector()
     private var pausedUntil: Date?
     private var suspended = false
     private var conflictTimes: [Date] = []
+    private var holds: Set<FanHold> = []
     private var lastStatus = ""
     private let q = DispatchQueue(label: "dev.magicapple.MagicApple.fan", qos: .utility)
     private let logger = Logger(subsystem: "dev.magicapple.MagicApple", category: "fan")
@@ -95,7 +101,7 @@ final class FanService {
     }
 
     private func updateRetry() {
-        let want = mode != .apple && !reachable && !suspended
+        let want = mode != .apple && !reachable && !suspended && !held
         if want, retryTimer == nil {
             logger.notice("fan helper: retrying every 5s")
             let t = DispatchSource.makeTimerSource(queue: q)
@@ -117,7 +123,7 @@ final class FanService {
 
     func updateTimer() {
         updateRetry()
-        let want = mode != .apple && reachable && !suspended
+        let want = mode != .apple && reachable && !suspended && !held
         if want, timer == nil {
             controller.mode = mode
             let t = DispatchSource.makeTimerSource(queue: q)
@@ -128,13 +134,53 @@ final class FanService {
         } else if !want, let t = timer {
             timer = nil
             t.cancel()
-            if mode == .apple && !suspended { sendAuto(reason: "mode apple") }
+            if mode == .apple && !suspended && !held { sendAuto(reason: "mode apple") }
         }
         controller.mode = mode
     }
 
-    func suspendForSleep() { sendAuto(reason: "sleep") }
-    func resumeFromWake() { updateTimer() }
+    /// A hold stops the 1 s timer and forces Apple auto without touching
+    /// `mode`; releasing the last hold restarts control from scratch.
+    func setHold(_ h: FanHold, _ on: Bool, waitForAck: Bool = false) {
+        var entered = false
+        q.sync {
+            if on {
+                if holds.isEmpty {
+                    entered = true
+                    timer?.cancel()
+                    timer = nil
+                    lastCmd = nil
+                    prevSentRPM = nil
+                    detector = FanConflictDetector()
+                    limitsKnown = false
+                    appleTarget = nil
+                    lastDebugLogAt = .distantPast
+                    lastDebugRPM = nil
+                    lastDebugWasManual = false
+                    lastStatus = h == .lid
+                        ? "Quạt: Apple tự động (gập máy)"
+                        : "Quạt: Apple tự động (ngủ)"
+                    sendAuto(reason: h == .lid ? "lid closed" : "sleep")
+                }
+                holds.insert(h)
+            } else if holds.contains(h) {
+                holds.remove(h)
+                if holds.isEmpty {
+                    updateTimer()
+                    logger.notice("fan: resumed (reason: \(h == .sleep ? "wake" : "lid open", privacy: .public))")
+                }
+            }
+            updateRetry()
+        }
+        if entered, waitForAck {
+            let sem = DispatchSemaphore(value: 0)
+            remote()?.setAuto { _, _ in sem.signal() }
+            _ = sem.wait(timeout: .now() + 0.5)
+        }
+    }
+
+    func suspendForSleep() { setHold(.sleep, true, waitForAck: true) }
+    func resumeFromWake() { setHold(.sleep, false) }
 
     /// Best-effort synchronous auto before exit.
     func shutdown() {
@@ -182,7 +228,10 @@ final class FanService {
         }
     }
 
+    private var held: Bool { !holds.isEmpty }
+
     private func tick() {
+        guard !held else { return }
         let now = Date()
         if let until = pausedUntil {
             if now < until {
@@ -232,8 +281,10 @@ final class FanService {
             appleTargetRPM: appleTarget)
         let cmd = controller.step(inputs)
 
-        // send when the command changes, or every 2 s as a heartbeat
-        if cmd != lastCmd {
+        // log only auto↔manual transitions — the curve nudges rpm most
+        // ticks and a per-tick "manual (curve)" line would flood the log
+        let manualNow = cmd != .auto
+        if manualNow != (lastCmd.map { $0 != .auto } ?? !manualNow) {
             switch cmd {
             case .auto: logger.notice("fan: auto (reason: curve idle)")
             case .manual: logger.notice("fan: manual (curve)")
@@ -262,7 +313,22 @@ final class FanService {
                             fanRPMText(fan), chip,
                             t.valid & 4 != 0 ? Double(t.battery) : 0)
         if debugEnabled {
-            logger.notice("fan: mode=\(self.mode.rawValue, privacy: .public) chip=\(chip, format: .fixed(precision: 0), privacy: .public) chipEma=\(inputs.cpuMax ?? 0, format: .fixed(precision: 1), privacy: .public) bat=\(inputs.battery ?? 0, format: .fixed(precision: 0), privacy: .public) appleTg=\(self.appleTarget ?? -1, format: .fixed(precision: 0), privacy: .public) cmd=\(String(describing: cmd), privacy: .public) F0Ac=\(fan.actual, format: .fixed(precision: 0), privacy: .public) F0Tg=\(fan.target, format: .fixed(precision: 0), privacy: .public) F0Md=\(fan.mode, privacy: .public)")
+            // persisted (bug reports) but throttled: on auto↔manual change,
+            // on ≥200 rpm drift since the last logged line, else every 30 s
+            let rpm: Double?
+            let manual: Bool
+            switch cmd {
+            case .auto: rpm = nil; manual = false
+            case .manual(let r): rpm = r; manual = true
+            }
+            let changed = manual != lastDebugWasManual
+            let drifted = rpm.map { r in lastDebugRPM.map { abs(r - $0) >= 200 } ?? true } ?? false
+            if changed || drifted || now.timeIntervalSince(lastDebugLogAt) >= 30 {
+                logger.notice("fan: mode=\(self.mode.rawValue, privacy: .public) chip=\(chip, format: .fixed(precision: 0), privacy: .public) chipEma=\(inputs.cpuMax ?? 0, format: .fixed(precision: 1), privacy: .public) bat=\(inputs.battery ?? 0, format: .fixed(precision: 0), privacy: .public) appleTg=\(self.appleTarget ?? -1, format: .fixed(precision: 0), privacy: .public) cmd=\(String(describing: cmd), privacy: .public) F0Ac=\(fan.actual, format: .fixed(precision: 0), privacy: .public) F0Tg=\(fan.target, format: .fixed(precision: 0), privacy: .public) F0Md=\(fan.mode, privacy: .public)")
+                lastDebugLogAt = now
+                lastDebugRPM = rpm
+                lastDebugWasManual = manual
+            }
         }
     }
 

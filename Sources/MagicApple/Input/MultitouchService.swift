@@ -227,7 +227,17 @@ final class MultitouchService {
         os_unfair_lock_unlock(lock)
 
         if !events.isEmpty {
-            if debug { logger.debug("\(dev.key, privacy: .public): \(String(describing: events), privacy: .public)") }
+            // .notice persists for bug reports; per-frame continuousChanged
+            // (edge-slide/tab-scrub) is dropped — it would flood the log.
+            if debug {
+                let keep = events.filter {
+                    if case .continuousChanged = $0 { return false }
+                    return true
+                }
+                if !keep.isEmpty {
+                    logger.notice("\(dev.key, privacy: .public): \(String(describing: keep), privacy: .public)")
+                }
+            }
             let geometry = dev.engine.geometry
             let mtOffset = dev.mtOffset
             DispatchQueue.main.async { self.onEvents(dev.key, geometry, events, mtOffset) }

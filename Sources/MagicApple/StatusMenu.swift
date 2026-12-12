@@ -6,8 +6,13 @@ final class StatusMenu: NSObject {
 
     var warnings: () -> [String] = { [] }
     var chargeLines: () -> [String] = { [] }
+    var memoryLines: () -> [String] = { [] }
     var onMenuOpenChanged: ((Bool) -> Void)?
-    private var chargeItems: [NSMenuItem] = []
+    var onShowMemory: (() -> Void)?
+    private var headerItems: [NSMenuItem] = []
+    private var showMemoryItem: NSMenuItem?
+    enum AlertSource { case charge, memory }
+    private var alertSources: Set<AlertSource> = []
     var gesturesEnabled: () -> Bool = { true }
     var calibrationEnabled: () -> Bool = { true }
     var launchAtLoginEnabled: () -> Bool = { false }
@@ -45,14 +50,17 @@ extension StatusMenu: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
-        chargeItems = []
-        for l in chargeLines() {
+        headerItems = []
+        for l in chargeLines() + memoryLines() {
             let m = NSMenuItem(title: l, action: nil, keyEquivalent: "")
             m.isEnabled = false
             menu.addItem(m)
-            chargeItems.append(m)
+            headerItems.append(m)
         }
-        if !chargeItems.isEmpty { menu.addItem(.separator()) }
+        showMemoryItem = memoryLines().isEmpty ? nil
+            : item("Chi tiết bộ nhớ…", action: #selector(openMemory))
+        if let sm = showMemoryItem { menu.addItem(sm) }
+        if !headerItems.isEmpty { menu.addItem(.separator()) }
 
         for w in warnings() {
             let m = NSMenuItem(title: w, action: nil, keyEquivalent: "")
@@ -91,27 +99,39 @@ extension StatusMenu: NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) { onMenuOpenChanged?(true) }
     func menuDidClose(_ menu: NSMenu) { onMenuOpenChanged?(false) }
 
-    /// Retitles the charge lines in place while the menu is tracking —
-    /// NSMenu redraws changed titles without a rebuild.
-    func refreshCharge() {
+    /// Retitles the charge/memory lines in place while the menu is
+    /// tracking — NSMenu redraws changed titles without a rebuild.
+    func refreshHeader() {
         guard let menu = item.menu else { return }
-        let lines = chargeLines()
-        while chargeItems.count < lines.count {
+        let lines = chargeLines() + memoryLines()
+        while headerItems.count < lines.count {
             let m = NSMenuItem(title: "", action: nil, keyEquivalent: "")
             m.isEnabled = false
-            menu.insertItem(m, at: chargeItems.count)
-            chargeItems.append(m)
+            menu.insertItem(m, at: headerItems.count)
+            headerItems.append(m)
         }
-        while chargeItems.count > lines.count {
-            menu.removeItem(chargeItems.removeLast())
+        while headerItems.count > lines.count {
+            menu.removeItem(headerItems.removeLast())
         }
-        for (i, l) in lines.enumerated() { chargeItems[i].title = l }
+        for (i, l) in lines.enumerated() { headerItems[i].title = l }
+        if showMemoryItem == nil && !memoryLines().isEmpty {
+            let sm = item("Chi tiết bộ nhớ…", action: #selector(openMemory))
+            menu.insertItem(sm, at: headerItems.count)
+            showMemoryItem = sm
+        }
     }
 
-    /// Problem → orange warning glyph; clear → the usual hand.tap.
-    func setAlert(_ on: Bool) {
-        if on {
+    /// Any alert → orange glyph (charge wins the icon); none → hand.tap.
+    func setAlert(_ source: AlertSource, _ on: Bool) {
+        if on { alertSources.insert(source) } else { alertSources.remove(source) }
+        if alertSources.contains(.charge) {
             item.button?.image = NSImage(systemSymbolName: "bolt.trianglebadge.exclamationmark",
+                                         accessibilityDescription: "MagicApple")
+                ?? NSImage(systemSymbolName: "exclamationmark.triangle",
+                           accessibilityDescription: "MagicApple")
+            item.button?.contentTintColor = .systemOrange
+        } else if !alertSources.isEmpty {
+            item.button?.image = NSImage(systemSymbolName: "memorychip",
                                          accessibilityDescription: "MagicApple")
                 ?? NSImage(systemSymbolName: "exclamationmark.triangle",
                            accessibilityDescription: "MagicApple")
@@ -229,4 +249,5 @@ extension StatusMenu: NSMenuDelegate {
         onAirPodsMode?(ref.device, ref.mode)
     }
     @objc private func openAirPodsShortcuts() { onAirPodsShortcuts?() }
+    @objc private func openMemory() { onShowMemory?() }
 }

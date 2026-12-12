@@ -5,33 +5,6 @@ import PrivateBridge
 import UserNotifications
 import os
 
-/// UNUserNotificationCenter crashes without a bundle, so every entry point
-/// is a no-op unless we're a packaged .app.
-final class Notifier: NSObject, UNUserNotificationCenterDelegate {
-    static let chargeID = "dev.magicapple.MagicApple.charge"
-    private var center: UNUserNotificationCenter? {
-        Bundle.main.bundleURL.pathExtension == "app" ? .current() : nil
-    }
-
-    func requestAuth() {
-        center?.delegate = self
-        center?.requestAuthorization(options: [.alert]) { _, _ in }
-    }
-
-    /// Same identifier per call site — the system replaces, not piles up.
-    func post(id: String, title: String, body: String) {
-        guard let center else { return }
-        let c = UNMutableNotificationContent()
-        c.title = title
-        c.body = body
-        center.add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
-    }
-
-    func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                willPresent notification: UNNotification) async
-        -> UNNotificationPresentationOptions { [.banner, .list] }
-}
-
 final class ChargeService {
     struct ChargeSnapshot {
         var onAC = false
@@ -49,7 +22,8 @@ final class ChargeService {
     /// Latest values + event, always delivered on the main queue.
     var onUpdate: ((ChargeSnapshot, ChargeEvent?) -> Void)?
     var debugEnabled = false
-    let notifier = Notifier()
+    /// Shared with MemoryService — one UNUserNotificationCenter delegate.
+    var notifier = Notifier()
 
     private var monitor = ChargeMonitor()
     private var timer: DispatchSourceTimer?

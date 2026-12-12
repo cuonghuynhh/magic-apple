@@ -263,6 +263,77 @@ extension AppDelegate {
         }
     }
 
+    /// `--memory-demo`: synthetic samples through the real MemoryService
+    /// (throwaway learner dir — the real history is untouched):
+    /// (a) Docker pressure → "đóng bớt app" alert; (b) fseventsd 25 GB →
+    /// "khởi động lại" alert; (c) simulated restart → learner records a
+    /// true positive; (d) opens the detail window. Prints each line.
+    func runMemoryDemo() {
+        guard let memory else {
+            FileHandle.standardOutput.write("memory demo: no service\n".data(using: .utf8)!)
+            return
+        }
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("memory-demo-\(UUID().uuidString)")
+        memory.enableDemo(tmp)
+        let t0 = Date().timeIntervalSince1970 - 3 * 86400   // uptime ~3 days
+        func proc(_ pid: Int32, _ name: String, _ mem: Double,
+                  _ cmprs: Double, _ uid: Int32) -> ProcSample {
+            ProcSample(pid: pid, name: name, memMB: mem, cmprsMB: cmprs, uid: uid)
+        }
+        var k = 0  // 1 wall second → 10 synthetic minutes
+        Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] timer in
+            guard let self, let memory = self.memory else { timer.invalidate(); return }
+            let t = t0 + 3 * 86400 + Double(k) * 600
+            k += 1
+            switch k {
+            case ...5:   // (a) heavy workload: Docker VM + real pressure
+                memory.inject(MemorySample(
+                    t: t, bootTime: t0, swapUsedMB: 3130, pressureLevel: 4,
+                    procs: [
+                        proc(101, "com.apple.Virtua", 6705, 8554, 502),
+                        proc(1, "fseventsd", 300, 120, 1),
+                        proc(2, "Safari", 2500, 400, 502),
+                    ]))
+            case 6...7:  // healthy gap → cleared
+                memory.inject(MemorySample(
+                    t: t, bootTime: t0, swapUsedMB: 800, pressureLevel: 1,
+                    procs: [proc(1, "fseventsd", 300, 120, 1),
+                            proc(2, "Safari", 2500, 400, 502)]))
+            case 8...10: // (b) the real incident: fseventsd ~25 GB
+                memory.inject(MemorySample(
+                    t: t, bootTime: t0, swapUsedMB: 23000, pressureLevel: 2,
+                    procs: [
+                        proc(1, "fseventsd", 3000, 22000, 1),
+                        proc(3, "WiFiAgent", 2000, 300, 1),
+                        proc(4, "loginwindow", 1000, 500, 1),
+                        proc(2, "Safari", 2500, 400, 502),
+                    ]))
+            case 11:
+                // (c) simulated restart: pre → post
+                let pre = MemorySample(
+                    t: t - 300, bootTime: t0, swapUsedMB: 23000, pressureLevel: 2,
+                    procs: [proc(1, "fseventsd", 3000, 22000, 1),
+                            proc(2, "Safari", 2500, 400, 502)])
+                let post = MemorySample(
+                    t: t, bootTime: t, swapUsedMB: 150, pressureLevel: 1,
+                    procs: [proc(1, "fseventsd", 40, 5, 1),
+                            proc(2, "Safari", 800, 100, 502)])
+                memory.recordDemoRestart(pre: pre, post: post,
+                                         alertActive: true, predicted: 25000)
+                FileHandle.standardOutput.write(
+                    "memory-demo: restart recorded (TP)\n".data(using: .utf8)!)
+            case 13:     // (d) open the detail window
+                self.showMemory()
+            case 16:
+                timer.invalidate()
+                FileHandle.standardOutput.write("memory demo: done\n".data(using: .utf8)!)
+            default:
+                break
+            }
+        }
+    }
+
     /// `--temps-trace`: prints the live glow levels/trends (fed by the real
     /// 1 s sensor path) to stdout each second, for flap/CPU measurement.
     func runTempsTrace() {

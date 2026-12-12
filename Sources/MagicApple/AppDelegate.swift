@@ -15,6 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let fan = FanService()
     private var lidMonitor: LidMonitor?
     var charge: ChargeService?
+    var memory: MemoryService?
+    private var memoryWindow: MemoryWindow?
     var airPods: AirPodsService?
     var hotkeys: HotkeyService?
     private var airPodsWindow: AirPodsShortcutsWindow?
@@ -190,8 +192,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ch.debugEnabled = debug
         ch.onUpdate = { [weak self] snap, ev in
             guard let self else { return }
-            statusMenu?.refreshCharge()
-            statusMenu?.setAlert(snap.problem != nil)
+            statusMenu?.refreshHeader()
+            statusMenu?.setAlert(.charge, snap.problem != nil)
             touchBar?.setChargeAlert(ch.touchBarCap(snap))
             #if DEBUG
             if CommandLine.arguments.contains("--charge-demo") {
@@ -215,6 +217,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         ch.start()
         charge = ch
+
+        let mem = MemoryService()
+        mem.notifier = ch.notifier
+        mem.onUpdate = { [weak self] a, ev in
+            guard let self else { return }
+            statusMenu?.refreshHeader()
+            statusMenu?.setAlert(.memory, a.recommendation != .none)
+            #if DEBUG
+            if CommandLine.arguments.contains("--memory-demo") {
+                var line = "memory-demo: \(mem.menuLines().joined(separator: " | "))"
+                if let ev { line += "  EVENT=\(ev)" }
+                FileHandle.standardOutput.write((line + "\n").data(using: .utf8)!)
+            }
+            #endif
+        }
+        mem.onShowDetails = { [weak self] in self?.showMemory() }
+        mem.start()
+        memory = mem
 
         let airPods = AirPodsService()
         self.airPods = airPods
@@ -283,6 +303,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--charge-demo") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { self.runChargeDemo() }
         }
+        if CommandLine.arguments.contains("--memory-demo") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { self.runMemoryDemo() }
+        }
         if CommandLine.arguments.contains("--airpods-selftest") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { self.runAirPodsSelftest() }
         }
@@ -304,6 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mt?.stop()
         lidMonitor?.stop()
         charge?.stop()
+        memory?.stop()
         fan.shutdown()
     }
 
@@ -362,6 +386,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSWorkspace.shared.open(self.store.directory)
         }
         menu.chargeLines = { [weak self] in self?.charge?.menuLines() ?? [] }
+        menu.memoryLines = { [weak self] in self?.memory?.menuLines() ?? [] }
+        menu.onShowMemory = { [weak self] in self?.showMemory() }
         menu.onMenuOpenChanged = { [weak self] open in
             self?.charge?.setFastSampling(open) }
         menu.fanStatus = { [weak self] in self?.fan.statusLine ?? "Quạt: —" }
@@ -399,6 +425,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hk.suspend(on, config: self.store.config.airPodsHotkeys)
         }
         airPodsWindow = w
+        w.present()
+    }
+
+    func showMemory() {
+        guard let memory else { return }
+        let w = memoryWindow ?? MemoryWindow(model: memory.model)
+        memoryWindow = w
         w.present()
     }
 

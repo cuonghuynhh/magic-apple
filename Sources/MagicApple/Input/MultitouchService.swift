@@ -12,6 +12,7 @@ final class MultitouchService {
         var engine: GestureEngine
         var mtOffset = 0.0          // mtTimestamp - CACurrentMediaTime at last frame
         var lastFrameMediaT = 0.0
+        var lastTouchMediaT = 0.0   // CACurrentMediaTime of last non-empty frame
         var badFrameLogged = false
         var touchFrames = 0
         var fpsWindowT = 0.0
@@ -142,6 +143,23 @@ final class MultitouchService {
         return false
     }
 
+    /// Any enumerated device touched now or within `seconds` — used by
+    /// the event tap to attribute continuous scrolls (Magic Mouse emits
+    /// the same phased events as a trackpad).
+    func trackpadTouched(within seconds: Double) -> Bool {
+        os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }
+        let now = CACurrentMediaTime()
+        return devices.contains { $0.lastTouchMediaT > 0 && now - $0.lastTouchMediaT <= seconds }
+    }
+
+    /// False when MultitouchSupport is missing or no trackpads were
+    /// enumerated — the tap then treats continuous scrolls as trackpad
+    /// (safer than inverting a real trackpad).
+    var hasTrackpads: Bool {
+        os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }
+        return !devices.isEmpty
+    }
+
     func setThresholds(_ t: Thresholds, for deviceKey: String) {
         os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }
         for i in devices.indices where devices[i].key == deviceKey {
@@ -211,6 +229,7 @@ final class MultitouchService {
 
         // frame-rate logging while touching
         if !dev.pts.isEmpty {
+            dev.lastTouchMediaT = now
             dev.touchFrames += 1
             if dev.fpsWindowT == 0 { dev.fpsWindowT = now; dev.touchFrames = 1 }
             if now - dev.fpsWindowT >= 1 {

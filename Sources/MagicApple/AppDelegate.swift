@@ -152,6 +152,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             })
         tap.click4ForceRatio = { self.store.config.fourFingerClickForceRatio }
         tap.suppressesSecondaryClick = { [weak self] in self?.mt?.suppressesSecondaryClick() ?? false }
+        tap.scrollInvert = { (self.store.config.scrollInvertVertical,
+                              self.store.config.scrollInvertHorizontal) }
+        tap.trackpadTouched = { [weak self] in
+            guard let mt = self?.mt, mt.hasTrackpads else { return nil }
+            return mt.trackpadTouched(within: 0.15)
+        }
         executor.eventTap = tap
         self.tap = tap
         startPermissionsFlow()
@@ -306,6 +312,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--memory-demo") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { self.runMemoryDemo() }
         }
+        if CommandLine.arguments.contains("--scroll-repost-selftest") {
+            tap.selfTestScrollRepost = true
+        }
         if CommandLine.arguments.contains("--airpods-selftest") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { self.runAirPodsSelftest() }
         }
@@ -401,6 +410,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.store.setFanMode(m)
             self?.fan.mode = m
         }
+        menu.scrollInvertVertical = { [weak self] in self?.store.config.scrollInvertVertical ?? false }
+        menu.scrollInvertHorizontal = { [weak self] in self?.store.config.scrollInvertHorizontal ?? false }
+        menu.onToggleScrollInvertVertical = { [weak self] on in self?.store.setScrollInvertVertical(on) }
+        menu.onToggleScrollInvertHorizontal = { [weak self] on in self?.store.setScrollInvertHorizontal(on) }
         menu.onInstallHelper = { [weak self] in self?.runHelperScript("fan-install.sh") }
         menu.onUninstallHelper = { [weak self] in self?.runHelperScript("fan-uninstall.sh") }
         menu.airPodsDevices = { [weak self] in self?.airPods?.deviceList ?? [] }

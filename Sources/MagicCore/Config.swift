@@ -63,11 +63,16 @@ public struct AppConfig: Codable, Equatable {
     public var fourFingerClickForceRatio: Double
     public var fanMode: FanMode
     public var airPodsHotkeys: AirPodsHotkeys
+    /// Mouse-only scroll inversion (trackpads untouched; macOS
+    /// "Natural scrolling" stays as-is).
+    public var scrollInvertVertical: Bool
+    public var scrollInvertHorizontal: Bool
 
     public init(version: Int, bindings: [Binding], touchBar: [TouchBarWidget], calibrationEnabled: Bool,
                 volumeGain: Double = 1.25, volumeMaxGain: Double = 2.0,
                 fourFingerClickForceRatio: Double = 1.12, fanMode: FanMode = .apple,
-                airPodsHotkeys: AirPodsHotkeys = AirPodsHotkeys()) {
+                airPodsHotkeys: AirPodsHotkeys = AirPodsHotkeys(),
+                scrollInvertVertical: Bool = false, scrollInvertHorizontal: Bool = false) {
         self.version = version
         self.bindings = bindings
         self.touchBar = touchBar
@@ -77,6 +82,8 @@ public struct AppConfig: Codable, Equatable {
         self.fourFingerClickForceRatio = fourFingerClickForceRatio
         self.fanMode = fanMode
         self.airPodsHotkeys = airPodsHotkeys
+        self.scrollInvertVertical = scrollInvertVertical
+        self.scrollInvertHorizontal = scrollInvertHorizontal
     }
 
     public init(from decoder: Decoder) throws {
@@ -92,6 +99,8 @@ public struct AppConfig: Codable, Equatable {
         fanMode = try c.decodeIfPresent(FanMode.self, forKey: .fanMode) ?? .apple
         airPodsHotkeys = try c.decodeIfPresent(AirPodsHotkeys.self, forKey: .airPodsHotkeys)
             ?? AirPodsHotkeys()
+        scrollInvertVertical = try c.decodeIfPresent(Bool.self, forKey: .scrollInvertVertical) ?? false
+        scrollInvertHorizontal = try c.decodeIfPresent(Bool.self, forKey: .scrollInvertHorizontal) ?? false
     }
 
     /// Migrates a decoded config to the current version. v2 adds the

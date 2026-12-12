@@ -44,6 +44,16 @@ import Foundation
     #expect(cfg.fourFingerClickForceRatio == 1.12)
 }
 
+@Test func oldConfigWithoutScrollInvertDecodes() throws {
+    // configs written before the scroll-inversion feature decode false
+    let json = """
+    {"version":3,"calibrationEnabled":true,"bindings":[],"touchBar":[]}
+    """.data(using: .utf8)!
+    let cfg = try JSONDecoder().decode(AppConfig.self, from: json)
+    #expect(cfg.scrollInvertVertical == false)
+    #expect(cfg.scrollInvertHorizontal == false)
+}
+
 @Test func oldConfigWithForceDecodes() throws {
     // configs written by the force-gate build must still decode
     let json = """

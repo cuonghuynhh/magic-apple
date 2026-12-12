@@ -66,6 +66,16 @@ final class ConfigStore {
         save()
     }
 
+    func setScrollInvertVertical(_ on: Bool) {
+        config.scrollInvertVertical = on
+        save()
+    }
+
+    func setScrollInvertHorizontal(_ on: Bool) {
+        config.scrollInvertHorizontal = on
+        save()
+    }
+
     func setAirPodsHotkeys(_ hk: AirPodsHotkeys) {
         config.airPodsHotkeys = hk
         save()

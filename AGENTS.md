@@ -72,6 +72,8 @@ signing with a warning. `make-signing-cert.sh` prints the manual
   pointing at a zero-width custom item — the system draws its close glyph in
   that slot and ours replaces it. DFR close-box calls alone did nothing.
 
+- Mouse scroll inversion (`Cuộn chuột` menu → `scrollInvertVertical`/`scrollInvertHorizontal` in config.json): only mouse-originated scrolls are flipped; trackpads and the macOS "Natural scrolling" setting are untouched. Attribution: `CGEventCopyIOHIDEvent`→`IOHIDEventGetSenderID` (dlsym'd, PrivateBridge/ScrollHID.m) → `IORegistryEntryIDMatching` → trackpad iff `HIDScrollAccelerationType == "HIDTrackpadScrollAcceleration"` or a service/parent conforms to `AppleMultitouchTrackpadHIDEventDriver` (cached per sender; misses retried after 5 s). No HID event/sender → events posted by other apps (`.eventSourceUnixProcessID` ≠ 0) pass through; otherwise the `ScrollSourceClassifier` + `mt.trackpadTouched(within: 0.15)` heuristic decides. Continuous events (Magic Mouse — in-place edits don't survive: delivery recomputes FixedPt/PointDelta from the original server-side HID data) are SWALLOWED and reposted via `CGEvent.tapPostEvent` as synthetic `.pixel` events carrying the same phases/location/flags/timestamp with negated Delta/FixedPt/Point deltas (`ScrollRewrite` in MagicCore picks values; reposted events are marked via `.eventSourceUserData` = "MAGIC"). Discrete wheel mice are edited in place (Delta → FixedPt → Point write order). `--scroll-repost-selftest` (debug) treats posted synthetic scrolls as mouse to exercise the repost path.
+
 ## Hardware-only verification
 
 Event-tap gesture suppression, pointer hold/replay, hot-plug restart

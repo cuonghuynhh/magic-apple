@@ -30,6 +30,10 @@ final class StatusMenu: NSObject {
     var helperReachable: () -> Bool = { false }
     var helperVersionText: () -> String = { "" }
     var helperMismatch: () -> Bool = { false }
+    var scrollInvertVertical: () -> Bool = { false }
+    var scrollInvertHorizontal: () -> Bool = { false }
+    var onToggleScrollInvertVertical: ((Bool) -> Void)?
+    var onToggleScrollInvertHorizontal: ((Bool) -> Void)?
     var onSetFanMode: ((FanMode) -> Void)?
     var onInstallHelper: (() -> Void)?
     var onUninstallHelper: (() -> Void)?
@@ -79,6 +83,9 @@ extension StatusMenu: NSMenuDelegate {
         let fan = item("Quạt", action: #selector(noop(_:)))
         fan.submenu = fanMenu()
         menu.addItem(fan)
+        let scroll = item("Cuộn chuột", action: #selector(noop(_:)))
+        scroll.submenu = scrollMenu()
+        menu.addItem(scroll)
         let aps = airPodsDevices()
         if aps.isEmpty {
             let none = item("Không có AirPods kết nối", action: #selector(noop(_:)))
@@ -201,6 +208,27 @@ extension StatusMenu: NSMenuDelegate {
             m.addItem(item("Gỡ helper quạt", action: #selector(uninstallHelper)))
         }
         return m
+    }
+
+    private func scrollMenu() -> NSMenu {
+        let m = NSMenu()
+        m.addItem(check("Đảo chiều cuộn dọc", state: scrollInvertVertical(),
+                        action: #selector(toggleScrollVertical(_:))))
+        m.addItem(check("Đảo chiều cuộn ngang", state: scrollInvertHorizontal(),
+                        action: #selector(toggleScrollHorizontal(_:))))
+        m.addItem(.separator())
+        let note = NSMenuItem(title: "Chỉ áp dụng cho chuột — trackpad giữ nguyên",
+                              action: nil, keyEquivalent: "")
+        note.isEnabled = false
+        m.addItem(note)
+        return m
+    }
+
+    @objc private func toggleScrollVertical(_ sender: NSMenuItem) {
+        onToggleScrollInvertVertical?(!scrollInvertVertical())
+    }
+    @objc private func toggleScrollHorizontal(_ sender: NSMenuItem) {
+        onToggleScrollInvertHorizontal?(!scrollInvertHorizontal())
     }
 
     @objc private func pickFanMode(_ sender: NSMenuItem) {

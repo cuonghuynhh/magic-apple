@@ -10,6 +10,8 @@ final class StatusMenu: NSObject {
     var onMenuOpenChanged: ((Bool) -> Void)?
     var onShowMemory: (() -> Void)?
     private var headerItems: [NSMenuItem] = []
+    private var shownSymbol = "hand.tap"
+    private var menuOpen = false
     private var showMemoryItem: NSMenuItem?
     enum AlertSource { case charge, memory }
     private var alertSources: Set<AlertSource> = []
@@ -96,13 +98,14 @@ extension StatusMenu: NSMenuDelegate {
         menu.addItem(item("Thoát", action: #selector(quit)))
     }
 
-    func menuWillOpen(_ menu: NSMenu) { onMenuOpenChanged?(true) }
-    func menuDidClose(_ menu: NSMenu) { onMenuOpenChanged?(false) }
+    func menuWillOpen(_ menu: NSMenu) { menuOpen = true; onMenuOpenChanged?(true) }
+    func menuDidClose(_ menu: NSMenu) { menuOpen = false; onMenuOpenChanged?(false) }
 
     /// Retitles the charge/memory lines in place while the menu is
     /// tracking — NSMenu redraws changed titles without a rebuild.
     func refreshHeader() {
-        guard let menu = item.menu else { return }
+        // closed menus are rebuilt in menuNeedsUpdate; skip the churn
+        guard menuOpen, let menu = item.menu else { return }
         let lines = chargeLines() + memoryLines()
         while headerItems.count < lines.count {
             let m = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -124,24 +127,17 @@ extension StatusMenu: NSMenuDelegate {
     /// Any alert → orange glyph (charge wins the icon); none → hand.tap.
     func setAlert(_ source: AlertSource, _ on: Bool) {
         if on { alertSources.insert(source) } else { alertSources.remove(source) }
-        if alertSources.contains(.charge) {
-            item.button?.image = NSImage(systemSymbolName: "bolt.trianglebadge.exclamationmark",
-                                         accessibilityDescription: "MagicApple")
-                ?? NSImage(systemSymbolName: "exclamationmark.triangle",
-                           accessibilityDescription: "MagicApple")
-            item.button?.contentTintColor = .systemOrange
-        } else if !alertSources.isEmpty {
-            item.button?.image = NSImage(systemSymbolName: "memorychip",
-                                         accessibilityDescription: "MagicApple")
-                ?? NSImage(systemSymbolName: "exclamationmark.triangle",
-                           accessibilityDescription: "MagicApple")
-            item.button?.contentTintColor = .systemOrange
-        } else {
-            item.button?.image = NSImage(systemSymbolName: "hand.tap",
-                                         accessibilityDescription: "MagicApple")
-            item.button?.contentTintColor = nil
-        }
+        let symbol = alertSources.contains(.charge) ? "bolt.trianglebadge.exclamationmark"
+            : alertSources.isEmpty ? "hand.tap" : "memorychip"
+        // reassigning the image redraws the status item in MenuBarAgent —
+        // only touch it when the glyph actually changes
+        guard symbol != shownSymbol else { return }
+        shownSymbol = symbol
+        item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "MagicApple")
+            ?? NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "MagicApple")
+        item.button?.contentTintColor = alertSources.isEmpty ? nil : .systemOrange
     }
+
 
     private func item(_ title: String, action: Selector) -> NSMenuItem {
         let m = NSMenuItem(title: title, action: action, keyEquivalent: "")

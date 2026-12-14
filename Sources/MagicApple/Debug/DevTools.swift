@@ -291,7 +291,7 @@ extension AppDelegate {
                 memory.inject(MemorySample(
                     t: t, bootTime: t0, swapUsedMB: 3130, pressureLevel: 4,
                     procs: [
-                        proc(101, "com.apple.Virtua", 6705, 8554, 502),
+                        proc(101, "com.apple.Virtua", 15259, 8554, 502),
                         proc(1, "fseventsd", 300, 120, 1),
                         proc(2, "Safari", 2500, 400, 502),
                     ]))
@@ -304,7 +304,7 @@ extension AppDelegate {
                 memory.inject(MemorySample(
                     t: t, bootTime: t0, swapUsedMB: 23000, pressureLevel: 2,
                     procs: [
-                        proc(1, "fseventsd", 3000, 22000, 1),
+                        proc(1, "fseventsd", 25000, 22000, 1),
                         proc(3, "WiFiAgent", 2000, 300, 1),
                         proc(4, "loginwindow", 1000, 500, 1),
                         proc(2, "Safari", 2500, 400, 502),
@@ -313,7 +313,7 @@ extension AppDelegate {
                 // (c) simulated restart: pre → post
                 let pre = MemorySample(
                     t: t - 300, bootTime: t0, swapUsedMB: 23000, pressureLevel: 2,
-                    procs: [proc(1, "fseventsd", 3000, 22000, 1),
+                    procs: [proc(1, "fseventsd", 25000, 22000, 1),
                             proc(2, "Safari", 2500, 400, 502)])
                 let post = MemorySample(
                     t: t, bootTime: t, swapUsedMB: 150, pressureLevel: 1,

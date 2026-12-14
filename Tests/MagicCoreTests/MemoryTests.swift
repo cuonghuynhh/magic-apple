@@ -16,7 +16,7 @@ import Testing
             48989  dotnet           1079M 795M  502
             22415  Zalo Helper (GPU 409M  115M  502
             421    WindowServer     313M  127M  88
-            250    fseventsd        3000M 22000M 0
+            250    fseventsd        25000M 22000M 0
 
             """
         let procs = TopParser.parse(text)
@@ -39,6 +39,13 @@ import Testing
         #expect(procs[0].memMB == 0.5 && procs[0].cmprsMB == 2048)
         #expect(procs[1].memMB < 0.001 && procs[1].cmprsMB == 1536)
         #expect(procs[2].memMB == 300 && procs[2].cmprsMB == 40)
+    }
+
+    /// MEM already counts compressed/swapped pages — a Docker VM at
+    /// 8090M MEM + 12G CMPRS costs 8090, not 20.9 GB.
+    @Test func costIsMemOnly() {
+        #expect(ProcSample(pid: 1, name: "com.apple.Virtua",
+                           memMB: 8090, cmprsMB: 12288, uid: 502).cost == 8090)
     }
 
     @Test func noUidColumn() {
@@ -73,7 +80,7 @@ import Testing
         var a = MemoryAssessment()
         for i in 0...12 {  // 2 h of pressure 2
             let (asmt, ev) = m.observe(sample(Double(i) * 600, pressure: 2, [
-                proc("com.apple.Virtua", 6705, 8554, 502),
+                proc("com.apple.Virtua", 15259, 8554, 502),
                 proc("WindowServer", 313, 127, 88),
             ]))
             a = asmt
@@ -91,7 +98,7 @@ import Testing
         var evs: [MemoryEvent] = []
         for i in 0...5 {
             let (_, ev) = m.observe(sample(Double(i) * 600, pressure: 4, [
-                proc("com.apple.Virtua", 6705, 8554, 502),
+                proc("com.apple.Virtua", 15259, 8554, 502),
             ]))
             if let ev { evs.append(ev) }
         }
@@ -101,7 +108,7 @@ import Testing
         evs = []
         for i in 0...5 {
             let (_, ev) = m.observe(sample(Double(i) * 600, swap: 9000, pressure: 1, [
-                proc("com.apple.Virtua", 6705, 8554, 502),
+                proc("com.apple.Virtua", 15259, 8554, 502),
             ]))
             if let ev { evs.append(ev) }
         }
@@ -114,7 +121,7 @@ import Testing
         var evs: [MemoryEvent] = []
         for i in 0...2 {
             let (_, ev) = m.observe(sample(Double(i) * 600, [
-                proc("fseventsd", 3000, 22000),
+                proc("fseventsd", 25000, 22000),
             ]))
             if let ev { evs.append(ev) }
         }
@@ -166,7 +173,7 @@ import Testing
         for i in 0..<48 {  // 8 h on boot A
             let t = Double(i) * 600
             (a, _) = m.observe(MemorySample(t: t, bootTime: 0, swapUsedMB: 3000,
-                pressureLevel: 1, procs: [proc("WindowServer", 560, 305, 88)]))
+                pressureLevel: 1, procs: [proc("WindowServer", 865, 305, 88)]))
         }
         let bootB = 90000.0
         for i in 0..<37 {  // boot B: 2 h ramp to 1850, then ~4 h flat
@@ -174,7 +181,7 @@ import Testing
             let h = Double(i) * 600 / 3600
             let cost = h <= 2 ? 1200 + 650 * (h / 2) : 1850
             (a, _) = m.observe(MemorySample(t: t, bootTime: bootB, swapUsedMB: 3000,
-                pressureLevel: 1, procs: [proc("WindowServer", cost * 0.65, cost * 0.35, 88)]))
+                pressureLevel: 1, procs: [proc("WindowServer", cost, 0, 88)]))
         }
         #expect(a.leaks.isEmpty)
     }
@@ -239,7 +246,7 @@ import Testing
     /// One bad sample stays quiet; two consecutive confirm an alert.
     @Test func debounce() {
         var m = MemoryMonitor()
-        let leak = [proc("fseventsd", 1000, 2000)]
+        let leak = [proc("fseventsd", 3000, 2000)]
         #expect(m.observe(sample(0, leak)).1 == nil)
         #expect(m.observe(sample(600, leak)).1 == .alert(.restart(estimatedFreeMB: 3000)))
     }
@@ -247,7 +254,7 @@ import Testing
     /// A re-alert within 6 h is suppressed unless leaks grew ≥50%.
     @Test func cooldownAndGrowth() {
         var m = MemoryMonitor()
-        let small = [proc("fseventsd", 1000, 2000)]
+        let small = [proc("fseventsd", 3000, 2000)]
         _ = m.observe(sample(0, small)); _ = m.observe(sample(600, small))
         // clear it → .cleared once healthy holds for 2 samples
         let healthy = [proc("fseventsd", 100, 50)]
@@ -265,7 +272,7 @@ import Testing
         }
         #expect(evs.isEmpty)
         // grown 2× → re-alert despite cooldown
-        let big = [proc("fseventsd", 3000, 4000)]
+        let big = [proc("fseventsd", 7000, 4000)]
         evs = []
         for i in 6...7 {
             let (_, ev) = m.observe(sample(Double(i) * 600, big))
@@ -278,31 +285,31 @@ import Testing
     /// ≥1.5× growth re-alerts once (then the new baseline applies).
     @Test func estimateRefreshesAndGrowthRealert() {
         var m = MemoryMonitor()
-        _ = m.observe(sample(0, [proc("fseventsd", 1000, 2000)]))
-        _ = m.observe(sample(600, [proc("fseventsd", 1000, 2000)]))
+        _ = m.observe(sample(0, [proc("fseventsd", 3000, 2000)]))
+        _ = m.observe(sample(600, [proc("fseventsd", 3000, 2000)]))
         // same kind, bigger numbers → current estimate updates, no event
-        let (a, ev) = m.observe(sample(1200, [proc("fseventsd", 1500, 2500)]))
+        let (a, ev) = m.observe(sample(1200, [proc("fseventsd", 4000, 2500)]))
         #expect(ev == nil)
         #expect(a.recommendation == .restart(estimatedFreeMB: 4000))
         // +50% growth → one re-alert, not on every later sample
-        let e1 = m.observe(sample(1800, [proc("fseventsd", 2000, 4000)])).1
+        let e1 = m.observe(sample(1800, [proc("fseventsd", 6000, 4000)])).1
         #expect(e1 == .alert(.restart(estimatedFreeMB: 6000)))
-        #expect(m.observe(sample(2400, [proc("fseventsd", 2100, 4000)])).1 == nil)
+        #expect(m.observe(sample(2400, [proc("fseventsd", 6100, 4000)])).1 == nil)
     }
 
     /// Two same-name daemons count as one combined process.
     @Test func sameNameAggregation() {
         var m = MemoryMonitor()
         _ = m.observe(sample(0, [
-            proc("mds_stores", 700, 600), proc("mds_stores", 500, 400),
+            proc("mds_stores", 1300, 600), proc("mds_stores", 900, 400),
         ]))
         let (a, _) = m.observe(sample(600, [
-            proc("mds_stores", 700, 600), proc("mds_stores", 500, 400),
+            proc("mds_stores", 1300, 600), proc("mds_stores", 900, 400),
         ]))
         #expect(a.leaks == [Leak(name: "mds_stores", sizeMB: 2200, reason: .threshold)])
         // and user-side top consumers aggregate too
         let (a2, _) = m.observe(sample(1200, [
-            proc("mds_stores", 700, 600), proc("mds_stores", 500, 400),
+            proc("mds_stores", 1300, 600), proc("mds_stores", 900, 400),
             proc("Orca Helper", 100, 0, 502), proc("Orca Helper", 200, 0, 502),
         ]))
         #expect(a2.topConsumer == NamedMB(name: "mds_stores", mb: 2200))
@@ -354,8 +361,8 @@ private extension MemoryEvent {
     /// fseventsd multiplier ×1.5.
     @Test func falsePositiveRaisesMultiplier() {
         var l = MemoryLearner()
-        let pre = sample(0, boot: -3600, [proc("fseventsd", 3000, 22000)])
-        let post = sample(3600, boot: 0, [proc("fseventsd", 1000, 19000)])
+        let pre = sample(0, boot: -3600, [proc("fseventsd", 25000, 22000)])
+        let post = sample(3600, boot: 0, [proc("fseventsd", 20000, 19000)])
         let notes = l.recordRestart(pre: pre, post: post, alertActiveBefore: true,
                                     predictedMB: 25000, systemNames: ["fseventsd"], t: 3600)
         #expect(l.scorecard.falsePositives == 1)
@@ -369,10 +376,10 @@ private extension MemoryEvent {
     @Test func truePositiveAndMissed() {
         var l = MemoryLearner()
         let pre = sample(0, boot: -3600, [
-            proc("fseventsd", 3000, 22000), proc("somesysd", 4000, 100),
+            proc("fseventsd", 25000, 22000), proc("somesysd", 4100, 100),
         ])
         let post = sample(3600, boot: 0, [
-            proc("fseventsd", 100, 40), proc("somesysd", 300, 50),
+            proc("fseventsd", 140, 40), proc("somesysd", 350, 50),
         ])
         let notes = l.recordRestart(pre: pre, post: post, alertActiveBefore: true,
                                     predictedMB: 25000, systemNames: ["fseventsd"], t: 3600)
@@ -381,8 +388,8 @@ private extension MemoryEvent {
         #expect(notes.contains { $0.text.contains("đúng") })
 
         l = MemoryLearner()
-        let pre2 = sample(0, boot: -3600, [proc("somesysd", 4000, 100)])
-        let post2 = sample(3600, boot: 0, [proc("somesysd", 300, 50)])
+        let pre2 = sample(0, boot: -3600, [proc("somesysd", 4100, 100)])
+        let post2 = sample(3600, boot: 0, [proc("somesysd", 350, 50)])
         _ = l.recordRestart(pre: pre2, post: post2, alertActiveBefore: false,
                             predictedMB: nil, systemNames: [], t: 3600)
         #expect(l.scorecard.missed == 1)
@@ -428,8 +435,8 @@ private extension MemoryEvent {
         for i in 0..<3 { l2.recordSnooze(t: Double(i) * 100, underPressure: true) }
         #expect(l2.minRestartGainMB == 2048)
         // TP decays ×0.9
-        let pre = sample(0, boot: -3600, [proc("fseventsd", 3000, 22000)])
-        let post = sample(3600, boot: 0, [proc("fseventsd", 100, 40)])
+        let pre = sample(0, boot: -3600, [proc("fseventsd", 25000, 22000)])
+        let post = sample(3600, boot: 0, [proc("fseventsd", 140, 40)])
         _ = l.recordRestart(pre: pre, post: post, alertActiveBefore: true,
                             predictedMB: 25000, systemNames: ["fseventsd"], t: 3600)
         #expect(l.minRestartGainMB == 2304)
@@ -438,8 +445,8 @@ private extension MemoryEvent {
     /// freed math: pre 23 GB swap → post 0.5 GB ≈ 22.5 GB freed.
     @Test func freedMath() {
         var l = MemoryLearner()
-        let pre = sample(0, boot: -3600, swap: 23000, [proc("fseventsd", 3000, 22000)])
-        let post = sample(3600, boot: 0, swap: 500, [proc("fseventsd", 100, 40)])
+        let pre = sample(0, boot: -3600, swap: 23000, [proc("fseventsd", 25000, 22000)])
+        let post = sample(3600, boot: 0, swap: 500, [proc("fseventsd", 140, 40)])
         _ = l.recordRestart(pre: pre, post: post, alertActiveBefore: true,
                             predictedMB: 25000, systemNames: ["fseventsd"], t: 3600)
         #expect(l.scorecard.restartsAfterAlert == 1)

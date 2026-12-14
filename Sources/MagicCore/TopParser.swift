@@ -17,8 +17,9 @@ public struct ProcSample: Equatable, Codable {
         self.uid = uid
     }
 
-    /// Ranking heuristic: physical + compressed footprint.
-    public var cost: Double { memMB + cmprsMB }
+    /// Ranking heuristic: phys_footprint. MEM already includes
+    /// compressed/swapped pages — adding cmprsMB double counts.
+    public var cost: Double { memMB }
 
     /// System daemon: runs as root/system account (< 501), or named in the
     /// watchlist regardless of uid.

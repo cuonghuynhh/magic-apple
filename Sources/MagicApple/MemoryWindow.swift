@@ -26,10 +26,10 @@ final class MemoryModel: ObservableObject {
     var statusText: String {
         switch assessment.recommendation {
         case .restart(let est):
-            let names = assessment.leaks.prefix(2).map { $0.name }.joined(separator: ", ")
+            let names = assessment.leaks.prefix(2).map { memoryDisplayName($0.name) }.joined(separator: ", ")
             return "Có tiến trình của macOS đang rò rỉ bộ nhớ (\(names)). Khởi động lại sẽ giải phóng ~\(gb(est))."
         case .reduceApp(let name, let mb):
-            return "Máy đang thiếu bộ nhớ vì \(name) dùng ~\(gb(mb)). Khởi động lại sẽ không giúp — đóng bớt ứng dụng này."
+            return "Máy đang thiếu bộ nhớ vì \(memoryDisplayName(name)) dùng ~\(gb(mb)). Khởi động lại sẽ không giúp — đóng bớt ứng dụng này."
         case .none:
             return assessment.underPressure
                 ? "Bộ nhớ đang hơi căng nhưng không có rò rỉ."

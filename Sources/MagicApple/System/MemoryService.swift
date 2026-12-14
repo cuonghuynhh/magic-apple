@@ -3,6 +3,12 @@ import MagicCore
 import UserNotifications
 import os
 
+/// Process name as shown to the user (raw names stay in `sudo killall`
+/// and logs).
+func memoryDisplayName(_ name: String) -> String {
+    name.hasPrefix("com.apple.Virtua") ? "Docker/máy ảo" : name
+}
+
 /// Samples swap/pressure/top every 10 min and feeds MemoryMonitor, which
 /// decides between "a macOS daemon is leaking → restart helps" and "a
 /// workload is heavy → cut that app". Learns thresholds from real restart
@@ -219,7 +225,7 @@ final class MemoryService {
     }
 
     private func leakBody(_ a: MemoryAssessment, _ s: MemorySample) -> String {
-        var body = a.leaks.prefix(2).map { "\($0.name) đang giữ ~\(gb($0.sizeMB))" }
+        var body = a.leaks.prefix(2).map { "\(display($0.name)) đang giữ ~\(gb($0.sizeMB))" }
             .joined(separator: "; ")
             + ". Đây là lỗi của macOS, không phải do bạn. Khởi động lại sẽ giải phóng ~\(gb(a.leakTotalMB))."
         let days = (s.t - s.bootTime) / 86400
@@ -550,13 +556,13 @@ final class MemoryService {
         let a = monitor.last
         var lines = ["RAM: swap \(gb(s.swapUsedMB)) · áp lực: \(pressureWord(s.pressureLevel)) · lớn nhất: \(a.topConsumer.map { "\(display($0.name)) \(gb($0.mb))" } ?? "-")"]
         if let l = a.leaks.first {
-            lines.append("⚠︎ Rò rỉ: \(l.name) \(gb(l.sizeMB)) — khởi động lại giải phóng ~\(gb(a.leakTotalMB))")
+            lines.append("⚠︎ Rò rỉ: \(display(l.name)) \(gb(l.sizeMB)) — khởi động lại giải phóng ~\(gb(a.leakTotalMB))")
         }
         return lines
     }
 
     func display(_ name: String) -> String {
-        name.hasPrefix("com.apple.Virtua") ? "Docker/máy ảo" : name
+        memoryDisplayName(name)
     }
 
     private func pressureWord(_ l: Int) -> String {

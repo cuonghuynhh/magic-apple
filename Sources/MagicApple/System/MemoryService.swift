@@ -68,6 +68,13 @@ final class MemoryService {
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
                 self?.q.asyncAfter(deadline: .now() + 30) { self?.sample() }
             }
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.q.async {
+                    self?.monitor.resetTrends()
+                    self?.logger.notice("memory: display change — trend history reset")
+                }
+            }
 
         notifier.onAction = { [weak self] a, c in self?.handleAction(a, c) }
 
@@ -438,7 +445,8 @@ final class MemoryService {
         let dec = JSONDecoder()
         for line in text.split(separator: "\n") {
             if let d = line.data(using: .utf8),
-               let s = try? dec.decode(StorableSample.self, from: d) {
+               let s = try? dec.decode(StorableSample.self, from: d),
+               s.bootTime == bootTime {
                 _ = monitor.observe(s.sample)
             }
         }

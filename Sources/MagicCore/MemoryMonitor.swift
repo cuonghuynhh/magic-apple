@@ -83,6 +83,7 @@ public struct MemoryMonitor {
     public private(set) var last = MemoryAssessment()
 
     private var history: [String: [(t: Double, cost: Double)]] = [:]
+    private var lastBootTime: Double = 0
     private var pressureSince: Double?
     private var swapSince: Double?
     private var pending: Recommendation?
@@ -101,6 +102,12 @@ public struct MemoryMonitor {
     public mutating func observe(_ sample: MemorySample) -> (MemoryAssessment, MemoryEvent?) {
         // same-name processes ("mds_stores", "Orca Helper") act as one
         let s = sample.aggregated()
+        // Trend history is per boot — a step change across a reboot is
+        // not a leak.
+        if s.bootTime != lastBootTime {
+            history.removeAll()
+            lastBootTime = s.bootTime
+        }
         let watch = Set(learner.watchlist.keys)
         learner.observe(s, systemNames: Set(s.procs
             .filter { $0.isSystem(watchlist: watch) }.map(\.name)))
@@ -109,7 +116,7 @@ public struct MemoryMonitor {
         for p in s.procs where p.isSystem(watchlist: watch) {
             if p.cost > learner.threshold(p.name) {
                 leaks.append(Leak(name: p.name, sizeMB: p.cost, reason: .threshold))
-            } else if let slope = trendLeak(name: p.name, at: s.t) {
+            } else if let slope = trendLeak(name: p.name, at: s.t, boot: s.bootTime) {
                 leaks.append(Leak(name: p.name, sizeMB: p.cost, reason: .trend(slopeMBph: slope)))
             }
             history[p.name, default: []].append((s.t, p.cost))
@@ -180,10 +187,20 @@ public struct MemoryMonitor {
         return (a, ev)
     }
 
+    /// Forget all per-process trend history (display configuration change —
+    /// a re-arranged/added screen reshapes WindowServer's footprint).
+    public mutating func resetTrends() {
+        history.removeAll()
+    }
+
     /// Least-squares slope over the proc's costs in the last 6 h: needs
-    /// ≥30 samples spanning ≥5.5 h, slope >100 MB/h, R²≥0.8, growth ≥500 MB.
-    private func trendLeak(name: String, at t: Double) -> Double? {
-        guard let pts = history[name]?.filter({ t - $0.t <= 6 * 3600 }),
+    /// ≥30 samples spanning ≥5.5 h, ≥2 h uptime (warm-up isn't a leak),
+    /// slope >100 MB/h, R²≥0.8, growth ≥500 MB — and a SUSTAINED climb:
+    /// each time-half of the window must slope >50 MB/h itself, so a
+    /// single step up then flat can't qualify.
+    private func trendLeak(name: String, at t: Double, boot: Double) -> Double? {
+        guard t - boot >= 7200,
+              let pts = history[name]?.filter({ t - $0.t <= 6 * 3600 }),
               pts.count >= 30,
               let first = pts.first, let last = pts.last,
               last.t - first.t >= 5.5 * 3600 else { return nil }
@@ -201,7 +218,21 @@ public struct MemoryMonitor {
         let r2 = sxy * sxy / (sxx * syy)
         let growth = last.cost - first.cost
         guard slope > 100, r2 >= 0.8, growth >= 500 else { return nil }
+        let mid = pts.count / 2
+        guard slopeMBph(Array(pts[..<mid])) > 50,
+              slopeMBph(Array(pts[mid...])) > 50 else { return nil }
         return slope
+    }
+
+    private func slopeMBph(_ pts: [(t: Double, cost: Double)]) -> Double {
+        guard pts.count >= 2 else { return 0 }
+        let n = Double(pts.count)
+        let mx = pts.reduce(0) { $0 + $1.t } / n
+        let my = pts.reduce(0) { $0 + $1.cost } / n
+        var sxx = 0.0, sxy = 0.0
+        for p in pts { sxx += (p.t - mx) * (p.t - mx); sxy += (p.t - mx) * (p.cost - my) }
+        guard sxx > 0 else { return 0 }
+        return sxy / sxx * 3600
     }
 
     private func sameKind(_ a: Recommendation, _ b: Recommendation?) -> Bool {

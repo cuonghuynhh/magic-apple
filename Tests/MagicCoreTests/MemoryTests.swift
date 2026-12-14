@@ -157,6 +157,85 @@ import Testing
         #expect(a.leaks.isEmpty)
     }
 
+    /// Today's real WindowServer shape: 8 h at 865 MB on boot A, then a
+    /// reboot + new displays: 1200→1850 over 2 h, then flat ~1.8 GB.
+    /// A step across boots / warm-up, not a leak.
+    @Test func rebootStepIsNotALeak() {
+        var m = MemoryMonitor()
+        var a = MemoryAssessment()
+        for i in 0..<48 {  // 8 h on boot A
+            let t = Double(i) * 600
+            (a, _) = m.observe(MemorySample(t: t, bootTime: 0, swapUsedMB: 3000,
+                pressureLevel: 1, procs: [proc("WindowServer", 560, 305, 88)]))
+        }
+        let bootB = 90000.0
+        for i in 0..<37 {  // boot B: 2 h ramp to 1850, then ~4 h flat
+            let t = bootB + Double(i) * 600
+            let h = Double(i) * 600 / 3600
+            let cost = h <= 2 ? 1200 + 650 * (h / 2) : 1850
+            (a, _) = m.observe(MemorySample(t: t, bootTime: bootB, swapUsedMB: 3000,
+                pressureLevel: 1, procs: [proc("WindowServer", cost * 0.65, cost * 0.35, 88)]))
+        }
+        #expect(a.leaks.isEmpty)
+    }
+
+    /// A real leak: same boot, steady +150 MB/h for 6 h starting 3 h
+    /// after boot → trend leak.
+    @Test func sustainedClimbAfterWarmupIsALeak() {
+        var m = MemoryMonitor()
+        var a = MemoryAssessment()
+        for i in 0...37 {
+            let t = 10800 + Double(i) * 600
+            (a, _) = m.observe(MemorySample(t: t, bootTime: 0, swapUsedMB: 3000,
+                pressureLevel: 1, procs: [proc("somesystemd", 600 + 150 * ((t - 10800) / 3600), 0)]))
+        }
+        #expect(a.leaks.count == 1)
+        if case .trend? = a.leaks.first?.reason {} else { Issue.record("expected trend") }
+    }
+
+    /// Step up then flat within ONE boot: growth ≥500 and overall slope
+    /// can look fine, but the flat second half disqualifies it.
+    @Test func stepThenFlatSameBootIsNotALeak() {
+        var m = MemoryMonitor()
+        var a = MemoryAssessment()
+        for i in 0...37 {
+            let t = 10800 + Double(i) * 600
+            let cost = i < 18 ? 1000.0 : 2000.0
+            (a, _) = m.observe(MemorySample(t: t, bootTime: 0, swapUsedMB: 3000,
+                pressureLevel: 1, procs: [proc("somesystemd", cost, 0)]))
+        }
+        #expect(a.leaks.isEmpty)
+    }
+
+    /// Steep growth inside the first 2 h of a boot is warm-up noise.
+    @Test func warmupGrowthIsNotALeak() {
+        var m = MemoryMonitor()
+        var a = MemoryAssessment()
+        for i in 0...11 {  // 2 h, +300 MB/h — steeper than any real leak rule
+            let t = Double(i) * 600
+            (a, _) = m.observe(MemorySample(t: t, bootTime: 0, swapUsedMB: 3000,
+                pressureLevel: 1, procs: [proc("somesystemd", 400 + 300 * (t / 3600), 0)]))
+        }
+        #expect(a.leaks.isEmpty)
+    }
+
+    /// resetTrends (display change) wipes the window — a would-be leak
+    /// stops qualifying until 6 h of new history accumulates.
+    @Test func resetTrendsClearsWouldBeLeak() {
+        var m = MemoryMonitor()
+        var a = MemoryAssessment()
+        for i in 0...37 {
+            let t = 10800 + Double(i) * 600
+            (a, _) = m.observe(MemorySample(t: t, bootTime: 0, swapUsedMB: 3000,
+                pressureLevel: 1, procs: [proc("somesystemd", 600 + 150 * ((t - 10800) / 3600), 0)]))
+        }
+        #expect(a.leaks.count == 1)
+        m.resetTrends()
+        (a, _) = m.observe(MemorySample(t: 10800 + 38 * 600, bootTime: 0, swapUsedMB: 3000,
+            pressureLevel: 1, procs: [proc("somesystemd", 600 + 150 * (38 * 600 / 3600), 0)]))
+        #expect(a.leaks.isEmpty)
+    }
+
     /// One bad sample stays quiet; two consecutive confirm an alert.
     @Test func debounce() {
         var m = MemoryMonitor()

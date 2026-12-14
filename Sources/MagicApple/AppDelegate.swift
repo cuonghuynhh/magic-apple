@@ -122,6 +122,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        // Self-heal a stale agent registration: the BTM job's LWCR binds
+        // the binary from registration time, so after an update every
+        // login spawn fails EX_CONFIG until re-registered. The refresh
+        // must run OUTSIDE this job (unregister() kills the job's
+        // children) — spawn `launchctl asuser` fire-and-forget.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in
+            self?.healAgentRegistration()
+        }
+
         let config = store.config
         let executor = ActionExecutor(config: { self.store.config })
         executor.tabStepMM = { key in self.store.thresholds(for: key)[.tabStepMM] }
@@ -341,6 +350,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: - permissions
+
+    private func healAgentRegistration() {
+        guard LaunchAtLogin.intent,
+              LaunchAtLogin.registeredStamp != LaunchAtLogin.currentStamp else { return }
+        let exe = Bundle.main.executableURL?.path
+            ?? "/Applications/MagicApple.app/Contents/MacOS/MagicApple"
+        logger.notice("agent registration stamp stale (\(LaunchAtLogin.registeredStamp ?? "nil", privacy: .public) != \(LaunchAtLogin.currentStamp, privacy: .public)) — self-healing")
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        p.arguments = ["asuser", "\(getuid())", exe, "--refresh-login-item"]
+        try? p.run()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            self?.logger.notice("self-heal result: agentRegisteredStamp=\(LaunchAtLogin.registeredStamp ?? "nil", privacy: .public)")
+        }
+    }
 
     private func startPermissionsFlow() {
         if Permissions.trusted {

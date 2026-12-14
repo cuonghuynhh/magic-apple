@@ -11,6 +11,33 @@ enum LaunchAtLogin {
     /// registration can be re-applied on the next launch.
     private static let prefs = UserDefaults(suiteName: "dev.magicapple.MagicApple.prefs")
     private static let intentKey = "launchAtLogin"
+    /// Build identity recorded after each successful register — the BTM
+    /// job's LWCR binds the binary from registration time, so a newer
+    /// build with an older stamp means the job will fail EX_CONFIG.
+    private static let stampKey = "agentRegisteredStamp"
+
+    static var intent: Bool { prefs?.bool(forKey: intentKey) == true }
+    static var registeredStamp: String? { prefs?.string(forKey: stampKey) }
+
+    static var currentStamp: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        let mtime = ((try? FileManager.default.attributesOfItem(
+            atPath: Bundle.main.executablePath ?? "")[.modificationDate]) as? Date)?
+            .timeIntervalSince1970 ?? 0
+        return "\(version)-\(Int(mtime))"
+    }
+
+    /// `--refresh-login-item` CLI mode (handled in main.swift before any
+    /// app setup): re-register the agent so the BTM job's LWCR binds THIS
+    /// binary. Must run from a process outside the agent job —
+    /// unregister() kills the job's children.
+    static func refreshFromCLI() {
+        guard intent else {
+            logger.notice("--refresh-login-item: intent off — nothing to do")
+            return
+        }
+        refresh()
+    }
 
     static var enabled: Bool {
         agent.status == .enabled
@@ -36,6 +63,7 @@ enum LaunchAtLogin {
         do {
             if on { try agent.register() }
             else { try agent.unregister() }
+            if on { prefs?.set(currentStamp, forKey: stampKey) }
         } catch {
             logger.error("SMAppService failed: \(error.localizedDescription, privacy: .public)")
         }
@@ -71,7 +99,8 @@ enum LaunchAtLogin {
         do {
             try agent.unregister()
             try agent.register()
-            logger.notice("agent re-registered (stale submission refreshed)")
+            prefs?.set(currentStamp, forKey: stampKey)
+            logger.notice("agent re-registered (stale submission refreshed, stamp=\(currentStamp, privacy: .public))")
         } catch {
             logger.error("agent refresh failed: \(error.localizedDescription, privacy: .public)")
         }
